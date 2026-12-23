@@ -12,3 +12,14 @@ extension String {
         )
     }
 }
+
+extension [UInt8] {
+    /// Copies the bytes of `token`.
+    package init(_ token: es_token_t) {
+        guard unsafe token.size > 0, let data = unsafe token.data else {
+            self = []
+            return
+        }
+        self = unsafe Array(UnsafeBufferPointer(start: data, count: token.size))
+    }
+}

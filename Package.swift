@@ -10,9 +10,10 @@ let swiftSettings: [SwiftSetting] = [
     .strictMemorySafety(),
 ]
 
-// Tests build C structures by hand, where marking every line `unsafe` says
-// nothing, so they leave strict memory safety out.
-let testSettings = Array(swiftSettings.dropLast())
+// Strict memory safety calls every generic type over a C structure with
+// pointers unsafe. The event models and the tests consist of little else, so
+// there it would mark every line and point at nothing.
+let relaxedSettings = Array(swiftSettings.dropLast())
 
 let processInformationCore: Target.Dependency = .product(name: "ProcessInformationCore", package: "swift-proc")
 
@@ -23,6 +24,7 @@ let package = Package(
     ],
     products: [
         .library(name: "EndpointSecurityCore", targets: ["EndpointSecurityCore"]),
+        .library(name: "EndpointSecurityEvents", targets: ["EndpointSecurityEvents"]),
     ],
     dependencies: [
         .package(url: "https://github.com/Mx-Iris/swift-proc.git", from: "0.1.0"),
@@ -34,13 +36,18 @@ let package = Package(
             swiftSettings: swiftSettings,
             linkerSettings: [.linkedLibrary("EndpointSecurity")]
         ),
+        .target(
+            name: "EndpointSecurityEvents",
+            dependencies: ["EndpointSecurityCore"],
+            swiftSettings: relaxedSettings
+        ),
         // Checks the library against the real Endpoint Security. It has to be a
         // program of its own because only a signed program can carry the
         // entitlement; see Scripts/run-virtual-machine-checks.zsh.
         .executableTarget(
             name: "endpoint-security-checks",
-            dependencies: ["EndpointSecurityCore"],
-            swiftSettings: testSettings
+            dependencies: ["EndpointSecurityEvents"],
+            swiftSettings: relaxedSettings
         ),
         .target(
             name: "EndpointSecurityTestSupport",
@@ -51,7 +58,12 @@ let package = Package(
         .testTarget(
             name: "EndpointSecurityCoreTests",
             dependencies: ["EndpointSecurityCore", "EndpointSecurityTestSupport"],
-            swiftSettings: testSettings
+            swiftSettings: relaxedSettings
+        ),
+        .testTarget(
+            name: "EndpointSecurityEventsTests",
+            dependencies: ["EndpointSecurityEvents", "EndpointSecurityTestSupport"],
+            swiftSettings: relaxedSettings
         ),
     ]
 )
