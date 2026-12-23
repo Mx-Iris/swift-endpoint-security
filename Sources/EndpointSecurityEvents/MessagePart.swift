@@ -49,6 +49,16 @@ extension MessagePart {
         return text.isEmpty ? nil : text
     }
 
+    /// The texts in an array, which may be missing when it is empty.
+    func strings(
+        count: (UnsafePointer<Value>) -> Int,
+        _ body: (UnsafePointer<Value>) -> UnsafeMutablePointer<es_string_token_t>?
+    ) -> [String] {
+        read { pointer in
+            UnsafeBufferPointer(start: body(pointer), count: body(pointer) == nil ? 0 : count(pointer)).map { String($0) }
+        }
+    }
+
     func process(_ body: (UnsafePointer<Value>) -> UnsafeMutablePointer<es_process_t>) -> SecurityProcess {
         SecurityProcess(part(body))
     }
