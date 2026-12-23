@@ -47,6 +47,7 @@ for await message in try client.notifications(of: .exec) {
 
 - **通知成批送达**，实测会晚约 0.25 秒。事件发生的时间看 `timestamp`；要抢在操作之前，只能用授权。
 - **会丢。** 内核只排约 3000 条（实测），处理不过来就丢新的；序列的缓冲默认 16,384 条，满了丢旧的。两种都算进下一条同类消息的 `droppedMessageCount`。高频事件（`open`、`stat`、`lookup`）一秒可以有几十万条，先屏蔽不关心的程序再订阅。
+- **被拒的操作也会报告**（实测），看起来和成功的一样。要当成真的发生过，先看 `isDenied`；是哪个客户端拒的，消息里没有。只放行了部分标志的 `open` 不算被拒，放行了哪些看 `message.result`。
 - **一条消息占着它的内存**，直到最后一个引用没了。要长期保存，就把需要的字段取出来存，不要存消息或事件。
 - **`/bin/sh` 会启动两次**：先是脚本，再由它换成真正的 shell，第二次的 `script` 是 `nil`。按进程号记脚本名时，别用第二次的 `nil` 把第一次的覆盖掉。
 - **创建文件不会同时报告打开。** `open` 带 `O_CREAT` 新建了文件时，只有 `create`。
@@ -69,6 +70,6 @@ for await message in try client.notifications(of: .exec) {
 
 ## 只看自己的后代进程（macOS 27）
 
-`EndpointSecurityClient(scope: .descendants)` 不用 root，也不用完全磁盘访问权限，只看得到自己启动的进程及其后代。代价是：除非自己是 root，它和后代都不能运行 `sudo` 这类会切换用户的程序，一启动就被杀。
+`EndpointSecurityClient(scope: .descendants)` 不用 root，也不用完全磁盘访问权限，只看得到自己启动的进程及其后代。代价是：除非自己是 root，它和后代都不能运行 `sudo` 这类会切换用户的程序，一启动就被杀（来自头文件，没有实测）。
 
-> 这一节来自头文件，尚未在 macOS 27 上实测。
+除了看，也能拦。这种客户端还能把回答期限放长：`setMinimumAnswerTime(_:for:)` 设成 300 秒，系统就给 300 秒（在 macOS 27.2 虚拟机里实测）。

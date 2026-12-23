@@ -17,6 +17,7 @@ swift-endpoint-security wraps that interface in two layers:
 - Subscriptions typed by the event: `notifications(of: .signal)` yields `SignalEvent` values
 - Authorization that answers every request exactly once, with a fallback shortly before the system's deadline
 - Lost messages counted, whether the kernel or a slow reader lost them
+- Operations that were denied told apart from ones that happened
 - Fields that the running system does not provide are `nil`, never garbage
 - Subscribing to an event the running system does not know fails instead of doing nothing
 - Clients that only watch the processes they start, without root (macOS 27)
