@@ -9,6 +9,7 @@ import Darwin
 @main
 struct EndpointSecurityChecks {
     static let checks = connectionChecks + notificationChecks + authorizationChecks
+        + eventScenarioChecks
 
     static func main() async {
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -40,6 +41,9 @@ struct EndpointSecurityChecks {
         let passedCount = results.count { $0 }
         let failedCount = results.count - passedCount
         ChildProcess.killRemaining()
+        if requirement == .root, filter?.isEmpty ?? true {
+            print("not caused by any check: \(namesOfUnseenKinds().joined(separator: ", "))")
+        }
         print("\(requirement.rawValue): \(passedCount) passed, \(failedCount) failed")
         exit(failedCount == 0 && passedCount > 0 ? 0 : 1)
     }

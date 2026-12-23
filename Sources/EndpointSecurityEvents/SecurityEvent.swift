@@ -248,6 +248,10 @@ extension SecurityEvent {
     public struct Kind: Hashable, Sendable {
         let identity: EventIdentity
 
+        init(identity: EventIdentity) {
+            self.identity = identity
+        }
+
         /// The same kind, without its payload type.
         public init<Event>(_ kind: EventKind<Event>) {
             identity = kind.identity
@@ -969,4 +973,9 @@ extension SecurityEvent {
         add(OpenDirectoryDeleteGroupEvent.identity, SecurityEvent.openDirectoryDeleteGroup)
         return models
     }()
+
+    /// All kinds, for the program that checks them against the system.
+    package static var modeledKinds: [Kind] {
+        models.map { Kind(identity: $0.identity) }
+    }
 }
