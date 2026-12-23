@@ -241,7 +241,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <li>系统从不为客户端自己的操作来询问它，所以闭包里可以读文件、发信号；但替它干活的别的进程照样会问，等子进程或系统服务仍可能互相等待。通知默认不含本进程自己的事件，免得一边读一边写日志没完没了。</li>
 </ul>
 <p><strong>读数据。</strong> 事件模型只保存对消息的引用，读字段时才去取，不整份复制。消息版本不够时字段返回 <code>nil</code>。</p>
-<p><strong>生命周期。</strong> 客户端对象释放时断开连接。断开固定在专用队列上做，不在系统回调里做。</p>
+<p><strong>生命周期。</strong> 客户端对象释放时断开连接。断开固定在专用队列上做，不在系统回调里做。请求也可能因为内核队列排满而丢掉，丢了的由系统放行，库拦不住，写进文档。</p>
 <p><strong>命名。</strong> C 名转成小驼峰，截短的词写全（<code>proc</code> 写成 <code>process</code>，<code>lw</code> 写成 <code>loginWindow</code>，<code>btm</code> 写成 <code>backgroundTaskManagement</code>），本身就是系统调用名的照写（<code>mmap</code>、<code>fcntl</code>、<code>setuid</code>）。<code>TCC</code>、<code>XPC</code>、<code>BSD</code> 等专有名词保留。</p><h3>非目标</h3><ul>
 <li>不做 XPC 转发或系统扩展外壳：那是使用者（监控工具）的事，形态还没定。</li>
 <li>不提供「解除默认屏蔽」的上层便利方法：容易让系统卡死，底层可以调，后果写进指南。</li>
@@ -428,7 +428,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <li><strong>枚举演进</strong>：<code>SecurityEvent</code> 会随系统增加成员，文档要求写 <code>default</code>；编译器支持 <code>@nonexhaustive</code> 时加上它（6.4.2 已确认可用）。</li>
 <li><strong>兜底计时</strong>：触发时刻从收到请求时算，不从事件发生时算——请求可能晚到十几秒。所有待答请求按触发时刻排队，共用一个 <code>DispatchSourceTimer</code>，容差为零、队列用最高优先级。每条请求有一个只能用一次的标记，决定与兜底谁先拿到谁回答。</li>
 <li><strong>系统不认识的事件</strong>：订阅之后用 <code>es_subscriptions</code> 核对，缺了就撤掉这次新加的并抛 <code>unsupportedEventType</code>；C 函数会悄悄忽略并返回成功。这几步在同一把锁里做，别的订阅变动插不进来。</li>
-<li><strong>断开连接</strong>：客户端对象的 <code>deinit</code> 可能发生在系统回调线程上，所以把连接转交给专用队列去删除。待答的请求强引用客户端，答完就放，不管处理闭包返回没有。</li>
+<li><strong>断开连接</strong>：客户端对象的 <code>deinit</code> 可能发生在系统回调线程上，所以把连接转交给专用的并发队列去删除；并发，是因为删除会连带释放调用方的闭包，那里堵住时不能拖住别的客户端。待答的请求强引用客户端，答完就放，不管处理闭包返回没有。</li>
 </ul>
 </div></details>
 <details><summary>工具链</summary><div class="details-body">
@@ -518,9 +518,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <p><code>EndpointSecurityClient</code>、<code>Notifications</code>、<code>EventMessage</code></p><ul><li>依赖：步骤 2、3</li><li>行为：单种订阅得到具体类型；多种订阅保持先后顺序；任务取消后退订；两个序列订阅同一种都能收到；消费太慢时丢旧留新，丢失数等于实际缺口；客户端在回调线程上释放不死锁</li><li>验收：虚拟机检查 → 缓冲设为 10 条、先发 60 次启动再读，读到的加上报告丢失的不少于 60</li><li>证据：虚拟机检查 7 项通过；缓冲 10 条、发 60 次启动：读到的加报告丢失的不少于 60</li></ul>
 </div></details>
 <details><summary>5. 授权</summary><div class="details-body">
-<p><code>Authorization</code>、<code>PendingAuthorization</code>、<code>DeadlineScheduler</code></p><ul><li>依赖：步骤 4</li><li>行为：返回拒绝时操作被拦；闭包不返回时用兜底回答；兜底后闭包的结果作废且任务被取消；同时扣住 300 条请求全部准时回答；排在别的请求后面、晚到的请求，闭包照样有剩余时间的一半可用；系统不为客户端自己的操作询问它；停止授权后已收到的请求仍按闭包的决定答完，闭包随即释放；处理闭包永远不返回也不会让客户端留着；取消处理堵住时不影响别的请求兜底；通知里看得出操作有没有被拒，只放行部分标志的打开也一样；一边授权一边反复创建、释放客户端不死锁</li><li>验收：<code>swift test</code> 测先后竞争与到期顺序；虚拟机检查 → 拒绝的命令以 137 结束，永不返回的闭包在库设定的时刻得到兜底回答（误差 0.3 秒内），检查程序自己没有被杀</li><li>证据：虚拟机检查 16 项通过；<code>without a decision the fallback answers before the deadline (7647 ms)</code>（系统给 15 秒，边距设到最大即取一半）；300 条信号同时扣住，7.6 秒时全部答完</li></ul>
+<p><code>Authorization</code>、<code>PendingAuthorization</code>、<code>DeadlineScheduler</code></p><ul><li>依赖：步骤 4</li><li>行为：返回拒绝时操作被拦；闭包不返回时用兜底回答；兜底后闭包的结果作废且任务被取消；同时扣住 300 条请求全部准时回答；排在别的请求后面、晚到的请求，闭包照样有剩余时间的一半可用；系统不为客户端自己的操作询问它；停止授权后已收到的请求仍按闭包的决定答完，闭包随即释放；处理闭包永远不返回也不会让客户端留着；一个客户端的闭包释放得慢，不影响别的客户端断开；取消处理堵住时不影响别的请求兜底；通知里看得出操作有没有被拒，只放行部分标志的打开也一样；一边授权一边反复创建、释放客户端不死锁</li><li>验收：<code>swift test</code> 测先后竞争与到期顺序；虚拟机检查 → 拒绝的命令以 137 结束，永不返回的闭包在库设定的时刻得到兜底回答（误差 0.3 秒内），检查程序自己没有被杀</li><li>证据：虚拟机检查 17 项通过；<code>without a decision the fallback answers before the deadline (7647 ms)</code>（系统给 15 秒，边距设到最大即取一半）；300 条信号同时扣住，7.6 秒时全部答完</li></ul>
 </div></details>
-<details><summary>C1. 检查点：能写监控工具了</summary><div class="details-body">
+<details open><summary>C1. 检查点：能写监控工具了</summary><div class="details-body">
 <p>依赖：步骤 5</p><ul><li>验收：虚拟机里重做「40 个目标」实验 → 命令行 <code>pkill</code> 在启动时被拦、一个目标都没死；脚本里循环 <code>kill</code> 的 40 条信号全部看到且能追到脚本名</li><li>证据：<code>PASS a mass kill is stopped before it starts, or traced to its script</code>：拒绝 <code>pkill</code> 后 40 个目标都在；脚本杀掉的 40 个都追到脚本路径</li></ul>
 </div></details>
 <details><summary>6. 文件内容与路径类事件</summary><div class="details-body">
@@ -538,7 +538,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <details><summary>10. 系统管理类事件</summary><div class="details-body">
 <p>20 种</p><ul><li>依赖：步骤 4</li><li>行为：成员变更给出组、成员与来源；登录项变更给出项目与所属 app</li><li>验收：<code>swift test</code>；虚拟机检查用临时用户与临时组触发 Open Directory 类事件，结束后删除；其余只有单元测试，输出里列名</li><li>证据：<code>PASS changes of users and groups are reported</code>：触发 12 种目录事件；其余 8 种列在实现说明里</li></ul>
 </div></details>
-<details><summary>C2. 检查点：事件齐全</summary><div class="details-body">
+<details open><summary>C2. 检查点：事件齐全</summary><div class="details-body">
 <p>依赖：步骤 6–10</p><ul><li>验收：测试从 SDK 头文件提取 106 种事件 → 每种都有 <code>EventKind</code>、枚举成员与模型；能授权的 47 种都符合 <code>AuthorizableEvent</code>，其余都不符合</li><li>证据：<code>CoverageTests</code> 两项通过：头文件 106 种都有模型；能授权的恰好是系统会询问的那些</li></ul>
 </div></details>
 <details><summary>11. macOS 27 的新接口</summary><div class="details-body">
@@ -553,8 +553,8 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <h2>实测结果</h2>
 <p>最后一次验证（两台虚拟机，最新代码）：</p>
 <div class="table-wrap"><table><thead><tr><th>虚拟机</th><th>真实检查（Xcode 27.2 编译）</th><th>单元测试</th></tr></thead><tbody>
-<tr><td>macOS 26.6.2</td><td>46 项通过</td><td>178 项通过（Xcode 26.6 编译）</td></tr>
-<tr><td>macOS 27.2</td><td>52 项通过，含后代客户端 6 项</td><td>182 项通过（Xcode 27.2 编译）</td></tr>
+<tr><td>macOS 26.6.2</td><td>47 项通过</td><td>178 项通过（Xcode 26.6 编译）</td></tr>
+<tr><td>macOS 27.2</td><td>53 项通过，含后代客户端 6 项</td><td>182 项通过（Xcode 27.2 编译）</td></tr>
 </tbody></table></div>
 <p>实现中量到的、动手前不知道的事：</p>
 <ul>
@@ -576,7 +576,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="log">
   <h2>决策日志</h2>
-<details><summary>22 条，最近一条：兜底时刻从收到请求时算</summary><div class="details-body">
+<details><summary>25 条，最近一条：实现完成，待用户看过后收尾</summary><div class="details-body">
 <div class="table-wrap"><table><thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead><tbody>
 <tr><td class="numeric">2026-12-23</td><td>Created as Draft</td><td>为监控大批量杀进程的工具先做一层 Endpoint Security 封装，参考 swift-proc</td></tr>
 <tr><td class="numeric">2026-12-23</td><td>自己写，不用 SpellbookEndpointSecurity</td><td>用户选择；现成库要带通用工具库、没有异步序列、超时兜底默认关闭</td></tr>
@@ -600,6 +600,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <tr><td class="numeric">2026-12-23</td><td>屏蔽的路径从 <code>FilePath</code> 改成 <code>String</code></td><td><code>FilePath</code> 去掉末尾的 <code>/</code>，前缀会多选到名字相近的目录，授权时就是悄悄漏拦</td></tr>
 <tr><td class="numeric">2026-12-23</td><td><code>isDenied</code> 从结果移到消息上</td><td>打开文件要同时看请求的标志与放行的标志，单看结果判断不了；实测只放行读时，带别的标志的打开整个失败</td></tr>
 <tr><td class="numeric">2026-12-23</td><td>兜底时刻从收到请求时算</td><td>从事件发生时算，排队晚到的请求一到就过了兜底时刻，闭包没机会运行</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>断开客户端的队列从串行改成并发</td><td>一个客户端的闭包释放时堵住，后面的客户端就断不开，它们收到的请求没人答（实测复现）</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>请求因队列排满而丢失，只写进文档，不加计数</td><td>丢了的请求到不了库，能做的只有事后发现；<code>sequenceNumber</code> 已经够用，macOS 27 另有拒绝的模式</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>实现完成，待用户看过后收尾</td><td>12 步与两个检查点都已验证；配套文档为使用指南、实现说明、已裁决的审查发现，新术语已进术语表</td></tr>
 </tbody></table></div>
 </div></details>
 </section>
