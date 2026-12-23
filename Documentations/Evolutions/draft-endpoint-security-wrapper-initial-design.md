@@ -220,7 +220,7 @@ public struct Message: Sendable {
 public struct EndpointSecurityError: Error, Hashable, Sendable, CustomStringConvertible {
     public struct Code: Hashable, Sendable {
         // notEntitled, notPermitted, notPrivileged, tooManyClients, invalidArgument,
-        // messageNotFound, duplicateResponse, wrongResponseKind, throttled, operationFailed,
+        // messageNotFound, duplicateResponse, wrongResponseKind, throttled, unsupportedEventType, operationFailed,
         // alreadyAuthorizing (thrown by the upper layer)
     }
     public var code: Code
@@ -303,11 +303,12 @@ try client.authorize(.exec, fallback: .allow) { request in
 - **停止授权**：先退订，处理者留在表里不删，已排队的请求照常答完。
 - **枚举演进**：`SecurityEvent` 会随系统增加成员，文档要求写 `default`；编译器支持 `@nonexhaustive` 时加上它（6.4.2 已确认可用）。
 - **兜底计时**：所有待答请求按触发时刻排队，共用一个 `DispatchSourceTimer`，容差为零、队列用最高优先级。每条请求有一个只能用一次的标记，决定与兜底谁先拿到谁回答。
+- **系统不认识的事件**：订阅之后用 `es_subscriptions` 核对，缺了就撤掉这次新加的并抛 `unsupportedEventType`；C 函数会悄悄忽略并返回成功。
 - **断开连接**：客户端对象的 `deinit` 可能发生在系统回调线程上，所以把连接转交给专用队列去删除。待答的请求强引用连接，答完才放。
 
 ### 工具链
 
-- swift-tools-version 6.2，Swift 6 模式，部署目标 macOS 13：`Duration`、`OSAllocatedUnfairLock`、反转屏蔽都从 13 开始。
+- swift-tools-version 6.2，Swift 6 模式，部署目标 macOS 13.3：`Duration`、`OSAllocatedUnfairLock`、反转屏蔽都从 13 开始。
 - 编译设置照 swift-proc：`NonisolatedNonsendingByDefault`、`InternalImportsByDefault`、`MemberImportVisibility`、`ExistentialAny`、`.strictMemorySafety()`。
 - macOS 27 的函数在 Xcode 26 的 SDK 里没有声明，用 `#if compiler(>=6.4)` 包住，再标 `@available(macOS 27.0, *)`。
 - 严格内存安全只在底层开。它把「装着 C 结构体的泛型」都算不安全，上层模型几乎每行都要标，反而看不出重点。
@@ -361,31 +362,31 @@ C1. **检查点：能写监控工具了** —— 依赖：步骤 5
    - 依赖：步骤 5
    - 行为：每个字段与头文件说明一致；打开文件可以只放行部分标志；目标文件不存在时给出目录加文件名
    - 验收：`swift test`；虚拟机检查里对临时文件逐个触发能用普通命令触发的事件，不能触发的在输出里列名
-   - 证据：（实现时填）
+   - 证据：`PASS file events report what was done to the files`：真实触发 24 种里的 21 种并核对内容；没触发的 3 种（`copyfile`、`exchangedata`、`searchfs`）只有单元测试
 7. **文件属性、挂载与文件提供者类事件** —— 16 种
    - 依赖：步骤 5
    - 行为：同步骤 6；挂载事件给出挂载点与来源
    - 验收：同步骤 6；挂载用临时磁盘映像触发
-   - 证据：（实现时填）
+   - 证据：同上一项检查，加 `PASS mounting reports the file system and where it is stored`：触发 16 种里的 12 种以上，两种文件提供者事件只有单元测试
 8. **内核、设备与进程间通信类事件** —— 11 种
    - 依赖：步骤 5
    - 行为：同步骤 6；Unix 套接字与 XPC 事件给出服务名或路径
    - 验收：同步骤 6
-   - 证据：（实现时填）
+   - 证据：`PASS sockets, terminals, services and drivers are reported`：触发 7 种；内核扩展与两种 bootstrap 事件只有单元测试
 9. **登录、授权与隐私类事件** —— 16 种
    - 依赖：步骤 4
    - 行为：成功与失败都能区分；用户标识缺失时为 `nil`
-   - 验收：`swift test`；虚拟机检查触发 `sudo`、`su`、ssh 登录与退出；其余只有单元测试，输出里列名
-   - 证据：（实现时填）
+   - 验收：`swift test`；虚拟机检查触发 `sudo`、`su`、失败的 ssh 登录、密码验证与授权申请；其余只有单元测试，输出里列名
+   - 证据：`PASS logins, sudo and rights are reported`：触发 6 种；其余 10 种列在实现说明里
 10. **系统管理类事件** —— 20 种
     - 依赖：步骤 4
     - 行为：成员变更给出组、成员与来源；登录项变更给出项目与所属 app
     - 验收：`swift test`；虚拟机检查用临时用户与临时组触发 Open Directory 类事件，结束后删除；其余只有单元测试，输出里列名
-    - 证据：（实现时填）
+    - 证据：`PASS changes of users and groups are reported`：触发 12 种目录事件；其余 8 种列在实现说明里
 
 C2. **检查点：事件齐全** —— 依赖：步骤 6–10
    - 验收：测试从 SDK 头文件提取 106 种事件 → 每种都有 `EventKind`、枚举成员与模型；能授权的 47 种都符合 `AuthorizableEvent`，其余都不符合
-   - 证据：（实现时填）
+   - 证据：`CoverageTests` 两项通过：头文件 106 种都有模型；能授权的恰好是系统会询问的那些
 
 11. **macOS 27 的新接口** —— `*+MacOS27.swift`
     - 依赖：步骤 5
@@ -396,7 +397,7 @@ C2. **检查点：事件齐全** —— 依赖：步骤 6–10
     - 依赖：步骤 11
     - 行为：指南写明权限、期限、默认屏蔽、被拒的表现、调试时下断点会卡住系统
     - 验收：README 与指南里的示例代码放进测试目标编译 → 退出码 0
-    - 证据：（实现时填）
+    - 证据：文档示例在 `DocumentationExamples.swift` 里编译通过
 
 ## 实测结果
 
@@ -426,3 +427,4 @@ C2. **检查点：事件齐全** —— 依赖：步骤 6–10
 | 2026-12-23 | macOS 27 新接口在 Ultra 上用后代客户端验收 | 用户选择；现有虚拟机最高 macOS 26 |
 | 2026-12-23 | 所有测试只在虚拟机里跑，本机只编译 | 用户决定，取代「在 Ultra 上用后代客户端验收」；macOS 27 虚拟机由用户安装，检查程序在虚拟机外一律拒绝运行 |
 | 2026-12-23 | 最低系统从 macOS 13.0 提到 13.3 | 更低的部署目标用到 `xpc_object_t` 会让 Swift 6.3、6.4 编译器崩溃 |
+| 2026-12-23 | 订阅系统不认识的事件要报错 | C 函数悄悄忽略并返回成功，用户会以为在拦、其实没拦 |

@@ -1,0 +1,80 @@
+# Endpoint Security 封装：实现说明
+
+> 配套提案见 [Endpoint Security 的 Swift 封装：初始设计](../Evolutions/draft-endpoint-security-wrapper-initial-design.md)。
+> 面向维护者，记下从代码里看不出、改错了会出事的决定。
+
+## 分层
+
+`EndpointSecurityCore` 对应 C 函数，`EndpointSecurityEvents` 给模型、异步序列与授权。上层不直接调 C 函数，除了读 `exec` 的参数、环境与文件描述符。
+
+## 关键决定
+
+### 1. 删除客户端之前要关闸
+
+头文件规定 `es_delete_client` 不能与任何别的 `es_*` 调用并发，而回调里可能正在回答。`HandlerGate` 让回调在锁里运行，删除之前先拿到这把锁并标记关闭。所以在回调里结束连接的生命周期会死锁。
+
+上层的客户端对象，最后一个引用可能恰好在回调里消失。它把连接放在单独的 `ConnectionBox` 里，用 `Unmanaged` 持有，`deinit` 时交给专用队列去释放。直接把 `ConnectionBox` 交给闭包不行：客户端自己的那份引用可能比闭包更晚释放，又回到了原来的线程。
+
+### 2. 每条授权请求恰好回答一次
+
+`PendingAuthorization` 用一个标记决定闭包与兜底谁先。它的发送闭包强引用客户端，所以还有请求没答完时，客户端不会消失。
+
+处理者只会被替换，不会从 `MessageRouter` 里删除：退订之后，已经排队的请求还会送来，仍然要有人答。
+
+### 3. 兜底计时器必须零容差
+
+`DispatchQueue.asyncAfter` 允许晚间隔的十分之一，实测 13.5 秒的计时晚了 0.9 秒。所有请求共用一个 `.strict` 计时器，由 `DeadlineQueue` 按时间排队。多数请求远早于到期就答完了，所以取消只删值、不动堆，堆里的空条目攒多了再一次清掉。
+
+### 4. 丢失计数按类型算
+
+`seq_num` 按类型递增，`global_seq_num` 按客户端递增。用后者会把同一客户端别的订阅的消息算进来。开始读之前就被挤掉的，靠订阅端记下的第一个编号补上。
+
+### 5. 按类型读 union
+
+`Message.event(as:if:)` 先核对消息类型再解释 union，类型不对返回 `nil`。macOS 13 起新增的事件，union 里放的是指针，用 `indirectEvent`。两者混用会读错内存，编译器不会提醒。
+
+### 6. 订阅之后核对
+
+`es_subscribe` 对不认识的类型返回成功。`subscribe(to:)` 之后用 `es_subscriptions` 核对，缺了就撤掉这次新加的并抛 `unsupportedEventType`。
+
+### 7. SDK 差异
+
+macOS 27 的声明在 Xcode 26 里不存在，用 `#if compiler(>=6.4)` 区分；运行时再用 `@available`。`XPCConnectEvent` 的授权形式是 27 新增的，旧 SDK 下它不符合 `AuthorizableEvent`。
+
+### 8. 最低系统 13.3
+
+部署目标低于 13.3 时，用到 `xpc_object_t` 这类 Objective-C 协议类型，Swift 6.3 与 6.4 会在生成代码时崩溃。
+
+### 9. 访问控制列表要复制两道
+
+`sys/acl.h` 的函数会改传进去的列表，消息是只读的。头文件指定用 `acl_copy_ext` 加 `acl_copy_int` 取副本，用 `acl_dup` 会越界。
+
+## 事件模型怎么维护
+
+模型都是同一个形状：一个 `MessagePart`，每个字段一个计算属性。系统新增事件时：
+
+1. `EventType` 加静态成员和名字，`CoverageTests` 会先变红提醒。
+2. 写模型，头文件里标了 `message version >= N` 的字段先查版本。
+3. `EventKind`、`SecurityEvent`、`SecurityEvent.Kind` 与模型表各加一项。
+4. 补逐字段测试，能触发的再补真实检查。
+
+## 测试
+
+- 单元测试用 `FabricatedMessage` 在内存里拼消息。`exec` 的参数、环境与文件描述符在消息的私有区域里，拼不出来，只有真实检查覆盖。
+- 真实检查是单独的程序 `endpoint-security-checks`，因为测试进程带不了权限。它拒绝在虚拟机之外运行。
+- 子进程要明确清掉信号屏蔽：跑任务的线程屏蔽所有信号，子进程会继承，`kill` 就不起作用了。
+- 每项检查有时限，结束时清掉剩下的子进程，否则它们占着输出，ssh 不会返回。
+
+## 真实触发过与没触发过的事件
+
+73 种在虚拟机里真实触发并核对过。下面 33 种只有单元测试：
+
+- 文件：`copyfile`、`exchangedata`、`searchfs`、`fileProviderMaterialize`、`fileProviderUpdate`
+- 进程：`getTaskRead`、`getTaskInspect`、`processSuspendResume`、`remoteThreadCreate`、`trace`、`codeSignatureInvalidated`
+- 内核与服务：`kernelExtensionLoad`、`kernelExtensionUnload`、`bootstrapCheckIn`、`bootstrapLookUp`
+- 登录：`loginLogin`、`loginLogout`、`openSSHLogout`、四种 `loginWindowSession…`、`screenSharingAttach`、`screenSharingDetach`、`tccModify`
+- 系统管理：两种 `xProtect…`、两种 `backgroundTaskManagement…`、`profileAdd`、`profileRemove`、`gatekeeperUserOverride`、`openDirectoryGroupSet`
+
+## 与提案的差异
+
+提案已随实现改成实际做法，差异记在它的决策日志里。
