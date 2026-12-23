@@ -1,0 +1,15 @@
+{
+  "originHash" : "bc30f0ba8d55dad7b82fcffa8ebe85cc46ced3a56a4182974be01e1ef0c326d5",
+  "pins" : [
+    {
+      "identity" : "swift-proc",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Mx-Iris/swift-proc.git",
+      "state" : {
+        "revision" : "7d7b4ca19b4b76390a3dd5566c092a78f8c2eeb3",
+        "version" : "0.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}
