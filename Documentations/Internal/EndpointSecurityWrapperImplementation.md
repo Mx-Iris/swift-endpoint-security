@@ -1,6 +1,6 @@
 # Endpoint Security 封装：实现说明
 
-> 配套提案见 [Endpoint Security 的 Swift 封装：初始设计](../Evolutions/draft-endpoint-security-wrapper-initial-design.md)。
+> 配套提案见 [Endpoint Security 的 Swift 封装：初始设计](../Evolutions/0001-endpoint-security-wrapper-initial-design.md)。
 > 面向维护者，记下从代码里看不出、改错了会出事的决定。
 
 ## 分层

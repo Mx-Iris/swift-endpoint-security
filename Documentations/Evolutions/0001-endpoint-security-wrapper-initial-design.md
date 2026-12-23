@@ -1,12 +1,12 @@
-# Draft - Endpoint Security 的 Swift 封装：初始设计
+# 0001 - Endpoint Security 的 Swift 封装：初始设计
 
-- **状态**: In Progress
+- **状态**: Implemented
 - **作者**: Mx-Iris
 - **创建日期**: 2026-12-23
 - **最后更新**: 2026-12-23
 - **所属愿景**: 无
 - **关联提案**: swift-proc 的 0001（libproc 封装的初始设计），本库沿用它的分层与命名约定
-- **实现分支 / PR**: `feature/endpoint-security-wrapper-initial-design`（本地）
+- **实现分支 / PR**: 已在本地快进合进 `main`
 - **配套文档**: [使用指南](../Guides/SystemEvents.md)、[实现说明](../Internal/EndpointSecurityWrapperImplementation.md)、[已裁决的审查发现](../Internal/SettledReviewFindings.md)
 - **网页版**: 同目录同名的 `.html`
 
@@ -467,3 +467,4 @@ C2. **检查点：事件齐全** —— 依赖：步骤 6–10
 | 2026-12-23 | 断开客户端的队列从串行改成并发 | 一个客户端的闭包释放时堵住，后面的客户端就断不开，它们收到的请求没人答（实测复现） |
 | 2026-12-23 | 请求因队列排满而丢失，只写进文档，不加计数 | 丢了的请求到不了库，能做的只有事后发现；`sequenceNumber` 已经够用，macOS 27 另有拒绝的模式 |
 | 2026-12-23 | 实现完成，待用户看过后收尾 | 12 步与两个检查点都已验证；配套文档为使用指南、实现说明、已裁决的审查发现，新术语已进术语表 |
+| 2026-12-23 | Implemented | 用户看过；全部步骤已合进 `main`，未推送。没做的两件在后续项：发布到 GitHub、让脚本也能跑 macOS 27 才有的单元测试 |
