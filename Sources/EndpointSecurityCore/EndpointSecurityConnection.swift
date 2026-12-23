@@ -1,5 +1,6 @@
 internal import Darwin
 package import EndpointSecurity
+internal import os
 
 /// A connection to Endpoint Security, one to one with the C client.
 ///
@@ -9,14 +10,16 @@ package import EndpointSecurity
 ///
 /// All methods may be called from any thread. Deleting a C client, on the
 /// other hand, requires that nothing else uses it, which is why this type
-/// cannot be copied: whoever owns it when its lifetime ends is its only user.
-/// Do not let that happen inside `handler`.
+/// cannot be copied: whoever owns it when its lifetime ends is its only user
+/// besides the handler. Ending the lifetime waits for a running handler to
+/// return, so never do it inside the handler.
 ///
 /// The corresponding C type is `es_client_t`.
 @safe
 public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
     package let client: OpaquePointer
-    private let ownsClient: Bool
+    /// `nil` for a connection that is only lent to a handler.
+    private let gate: HandlerGate?
 
     /// Connects to Endpoint Security.
     ///
@@ -32,13 +35,16 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
     public init(
         handler: @escaping @Sendable (borrowing EndpointSecurityConnection, Message) -> Void
     ) throws(EndpointSecurityError) {
+        let gate = HandlerGate()
         var client: OpaquePointer?
         let result = unsafe es_new_client(&client) { client, message in
-            // Lends the handler the client it was called for. The handler
-            // cannot keep a borrowed connection, so this one cannot outlive
-            // the call.
-            let connection = unsafe EndpointSecurityConnection(borrowing: client)
-            unsafe handler(connection, Message(retaining: message))
+            gate.enter {
+                // Lends the handler the client it was called for. The handler
+                // cannot keep a borrowed connection, so this one cannot
+                // outlive the call.
+                let connection = unsafe EndpointSecurityConnection(borrowing: client)
+                unsafe handler(connection, Message(retaining: message))
+            }
         }
         if let error = EndpointSecurityError(result, functionName: "es_new_client") {
             throw error
@@ -47,18 +53,25 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
             throw EndpointSecurityError(code: .operationFailed, functionName: "es_new_client")
         }
         unsafe self.client = client
-        ownsClient = true
+        self.gate = gate
     }
 
     private init(borrowing client: OpaquePointer) {
         unsafe self.client = client
-        ownsClient = false
+        gate = nil
     }
 
     deinit {
-        if ownsClient {
-            _ = unsafe es_delete_client(client)
+        _ = deleteClient()
+    }
+
+    /// Deletes the client unless that has happened already or the connection
+    /// does not own it.
+    private func deleteClient() -> es_return_t {
+        guard let gate, gate.close() else {
+            return ES_RETURN_SUCCESS
         }
+        return unsafe es_delete_client(client)
     }
 
     /// Disconnects, reporting a failure that letting the connection go out of
@@ -66,9 +79,7 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
     ///
     /// The corresponding C function is `es_delete_client`.
     public consuming func close() throws(EndpointSecurityError) {
-        let client = unsafe client
-        discard self
-        if let error = unsafe EndpointSecurityError(es_delete_client(client), functionName: "es_delete_client") {
+        if let error = EndpointSecurityError(deleteClient(), functionName: "es_delete_client") {
             throw error
         }
     }
@@ -79,6 +90,31 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
         _ body: (OpaquePointer) throws(Failure) -> Result
     ) throws(Failure) -> Result {
         try unsafe body(client)
+    }
+}
+
+/// Keeps a client from being deleted while its handler uses it.
+private final class HandlerGate: Sendable {
+    private let isClosed = OSAllocatedUnfairLock(initialState: false)
+
+    /// Runs `body` unless the gate is closed. A message that comes too late is
+    /// not lost to anybody: deleting the client ends the wait for its answer.
+    func enter(_ body: () -> Void) {
+        isClosed.withLockUnchecked { isClosed in
+            if !isClosed {
+                body()
+            }
+        }
+    }
+
+    /// Waits for a running handler and lets no other one start.
+    ///
+    /// - Returns: Whether this call closed the gate.
+    func close() -> Bool {
+        isClosed.withLock { isClosed in
+            defer { isClosed = true }
+            return !isClosed
+        }
     }
 }
 

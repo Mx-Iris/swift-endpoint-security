@@ -1,0 +1,66 @@
+internal import os
+
+/// Hands each message to whoever subscribed to its type.
+///
+/// The handler of Endpoint Security calls ``route(_:)`` for every message, so
+/// it only looks up a table and never runs code of the library's clients.
+final class MessageRouter: Sendable {
+    typealias Receiver = @Sendable (Message) -> Void
+
+    struct SubscriberIdentifier: Hashable, Sendable {
+        fileprivate var value: UInt64
+    }
+
+    private struct State {
+        var receivers: [EventType: [SubscriberIdentifier: Receiver]] = [:]
+        var nextIdentifier: UInt64 = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func route(_ message: Message) {
+        let receivers = state.withLock { $0.receivers[message.type] }
+        for receiver in (receivers ?? [:]).values {
+            receiver(message)
+        }
+    }
+
+    /// Adds a receiver for `types`.
+    ///
+    /// - Returns: The types that had no receiver before.
+    func add(_ receiver: @escaping Receiver, for types: Set<EventType>) -> (SubscriberIdentifier, newTypes: Set<EventType>) {
+        state.withLock { state in
+            let identifier = SubscriberIdentifier(value: state.nextIdentifier)
+            state.nextIdentifier += 1
+            var newTypes: Set<EventType> = []
+            for type in types {
+                if state.receivers[type] == nil {
+                    newTypes.insert(type)
+                }
+                state.receivers[type, default: [:]][identifier] = receiver
+            }
+            return (identifier, newTypes)
+        }
+    }
+
+    /// Removes a receiver.
+    ///
+    /// - Returns: The types that have no receiver any more.
+    func remove(_ identifier: SubscriberIdentifier) -> Set<EventType> {
+        state.withLock { state in
+            var unusedTypes: Set<EventType> = []
+            for (type, var receivers) in state.receivers {
+                guard receivers.removeValue(forKey: identifier) != nil else {
+                    continue
+                }
+                if receivers.isEmpty {
+                    state.receivers[type] = nil
+                    unusedTypes.insert(type)
+                } else {
+                    state.receivers[type] = receivers
+                }
+            }
+            return unusedTypes
+        }
+    }
+}

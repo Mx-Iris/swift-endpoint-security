@@ -8,7 +8,7 @@ import Darwin
 /// program refuses to run outside a virtual machine.
 @main
 struct EndpointSecurityChecks {
-    static let checks = connectionChecks
+    static let checks = connectionChecks + notificationChecks
 
     static func main() async {
         setvbuf(stdout, nil, _IOLBF, 0)
