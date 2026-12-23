@@ -64,7 +64,9 @@ struct SecurityProcessTests {
             process.cdhash.0 = 0xAB
             process.cdhash.19 = 0xCD
             process.cs_validation_category = ES_CS_VALIDATION_CATEGORY_DEVELOPER_ID
+            #if compiler(>=6.4) // The field first appears in the macOS 27 SDK.
             process.cdhash_full = message.token([1, 2, 3])
+            #endif
         }
         #expect(process.signingIdentifier == "com.example.tool")
         #expect(process.teamIdentifier == "ABCDE12345")
@@ -75,7 +77,9 @@ struct SecurityProcessTests {
         #expect(process.codeDirectoryHash.first == 0xAB)
         #expect(process.codeDirectoryHash.last == 0xCD)
         #expect(process.codeSigningCategory == .developerID)
+        #if compiler(>=6.4)
         #expect(process.fullCodeDirectoryHash == [1, 2, 3])
+        #endif
     }
 
     @Test("a program without a signature has no identifiers")
