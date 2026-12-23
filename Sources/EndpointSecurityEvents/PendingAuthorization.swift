@@ -3,9 +3,15 @@ internal import os
 /// An authorization request that gets exactly one answer: from the handler, or
 /// from the clock when the handler takes too long.
 final class PendingAuthorization: Sendable {
+    private enum Outcome {
+        case decided
+        case fellBack
+    }
+
     private struct State {
-        var isAnswered = false
-        var cancellations: [@Sendable () -> Void] = []
+        var outcome: Outcome?
+        var answerActions: [@Sendable () -> Void] = []
+        var fallbackActions: [@Sendable () -> Void] = []
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -15,44 +21,72 @@ final class PendingAuthorization: Sendable {
         self.send = send
     }
 
-    /// Sends `response` unless the request has been answered.
+    /// Sends the decision of the handler unless the request has been answered.
     ///
     /// - Returns: Whether this was the answer.
     @discardableResult
     func answer(_ response: AuthorizationResponse) -> Bool {
-        let cancellations: [@Sendable () -> Void]? = state.withLock { state in
-            guard !state.isAnswered else {
+        finish(with: response, as: .decided)
+    }
+
+    /// Sends the fallback unless the request has been answered.
+    ///
+    /// - Returns: Whether this was the answer.
+    @discardableResult
+    func answerInstead(_ response: AuthorizationResponse) -> Bool {
+        finish(with: response, as: .fellBack)
+    }
+
+    /// Runs `action` once the request is answered, at once when it is already.
+    /// The action must be short: it runs where the answer is given.
+    func onAnswer(_ action: @escaping @Sendable () -> Void) {
+        let isAnswered = state.withLock { state in
+            if state.outcome == nil {
+                state.answerActions.append(action)
+            }
+            return state.outcome != nil
+        }
+        if isAnswered {
+            action()
+        }
+    }
+
+    /// Like ``onAnswer(_:)``, but only when the answer is the fallback.
+    func onAnswerInstead(_ action: @escaping @Sendable () -> Void) {
+        let hasFallenBack = state.withLock { state in
+            if state.outcome == nil {
+                state.fallbackActions.append(action)
+            }
+            return state.outcome == .fellBack
+        }
+        if hasFallenBack {
+            action()
+        }
+    }
+
+    private func finish(with response: AuthorizationResponse, as outcome: Outcome) -> Bool {
+        let finishedState: State? = state.withLock { state in
+            guard state.outcome == nil else {
                 return nil
             }
-            state.isAnswered = true
-            defer {
-                state.cancellations = []
-            }
-            return state.cancellations
+            let finishedState = state
+            state = State(outcome: outcome)
+            return finishedState
         }
-        guard let cancellations else {
+        guard let finishedState else {
             return false
         }
         // The process that asked is waiting, so it comes first.
         send(response)
-        for cancel in cancellations {
-            cancel()
+        for action in finishedState.answerActions {
+            action()
+        }
+        if outcome == .fellBack {
+            for action in finishedState.fallbackActions {
+                action()
+            }
         }
         return true
-    }
-
-    /// Runs `cancellation` once the request is answered, at once when it is
-    /// already.
-    func onAnswer(_ cancellation: @escaping @Sendable () -> Void) {
-        let isAnswered = state.withLock { state in
-            if !state.isAnswered {
-                state.cancellations.append(cancellation)
-            }
-            return state.isAnswered
-        }
-        if isAnswered {
-            cancellation()
-        }
     }
 
     /// When to stop waiting for the handler: `margin` before the deadline, but

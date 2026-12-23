@@ -113,6 +113,25 @@ extension Message {
         return MachAbsoluteTime(rawValue: unsafe storage.pointer.pointee.deadline)
     }
 
+    /// What became of the operation, or `nil` for an authorization request.
+    ///
+    /// Operations that a client denied are reported as well. Check this before
+    /// treating a notification as something that happened.
+    ///
+    /// The corresponding C field is `action.notify`.
+    public var result: OperationResult? {
+        guard !isAuthorizationRequest else {
+            return nil
+        }
+        let result = unsafe storage.pointer.pointee.action.notify
+        return switch result.result_type {
+        case ES_RESULT_TYPE_FLAGS:
+            .flags(unsafe result.result.flags)
+        default:
+            unsafe result.result.auth == ES_AUTH_RESULT_DENY ? .denied : .allowed
+        }
+    }
+
     /// The number of the message among those of its type that this client was
     /// meant to receive. A gap means that the system dropped messages.
     ///
@@ -135,6 +154,26 @@ extension Message {
             return nil
         }
         return unsafe storage.pointer.pointee.global_seq_num
+    }
+}
+
+/// What became of an operation that a notification reports.
+///
+/// The corresponding C type is `es_result_t`.
+public enum OperationResult: Hashable, Sendable {
+    /// The operation went ahead, as far as Endpoint Security is concerned.
+    case allowed
+
+    /// A client denied the operation, so it did not happen.
+    case denied
+
+    /// Clients allowed the operation with these flags at most; 0 denies it.
+    /// Opening files is reported this way.
+    case flags(UInt32)
+
+    /// Whether a client denied the operation altogether.
+    public var isDenied: Bool {
+        self == .denied || self == .flags(0)
     }
 }
 

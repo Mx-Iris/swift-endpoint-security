@@ -22,8 +22,9 @@ internal import os
 /// }
 /// ```
 ///
-/// Keep a reference to the client for as long as it should decide. Sequences
-/// of notifications keep it alive themselves.
+/// Keep a reference to the client for as long as it should decide. Without
+/// one it goes away as soon as no request waits for an answer any more.
+/// Sequences of notifications keep it alive themselves.
 ///
 /// Creating a client needs the
 /// `com.apple.developer.endpoint-security.client` entitlement, root, and Full
@@ -40,6 +41,9 @@ public final class EndpointSecurityClient: Sendable {
         /// the system never asks a client about its own process. It does ask
         /// about other processes that work for it, so a handler that waits for
         /// a child or a service can still end up waiting for itself.
+        ///
+        /// This mutes the process, so inverting ``MutingDimension/process`` in
+        /// ``EndpointSecurityClient/withConnection(_:)`` selects it instead.
         public var mutesCurrentProcess: Bool
 
         /// How long before the system's deadline the client answers a request
@@ -81,11 +85,16 @@ public final class EndpointSecurityClient: Sendable {
     // receiver of a type cannot overtake removing the last one.
     private let subscriptionLock = OSAllocatedUnfairLock()
 
-    /// The authorization types that are subscribed to. Only used while holding
-    /// ``subscriptionLock``.
-    private nonisolated(unsafe) var authorizedTypes: Set<EventType> = []
+    /// The authorization types that are subscribed to, with their fallbacks.
+    /// Only used while holding ``subscriptionLock``.
+    private nonisolated(unsafe) var fallbacks: [EventType: AuthorizationResponse] = [:]
 
     private static let disposalQueue = DispatchQueue(label: "EndpointSecurityClient.disposal")
+
+    /// Cancels tasks, which runs code of the library's clients that may block.
+    private static let cancellationQueue = DispatchQueue(
+        label: "EndpointSecurityClient.cancellation", attributes: .concurrent
+    )
 
     /// Connects to Endpoint Security. Nothing is delivered before the first
     /// subscription.
@@ -224,22 +233,34 @@ extension EndpointSecurityClient {
     func addReceiver(
         _ receiver: @escaping MessageRouter.Receiver, for types: Set<EventType>
     ) throws(EndpointSecurityError) -> MessageRouter.SubscriberIdentifier {
+        try changeSubscriptions { () throws(EndpointSecurityError) in
+            // The receiver comes first: a message without one would be lost.
+            let (identifier, newTypes) = router.add(receiver, for: types)
+            do throws(EndpointSecurityError) {
+                try withConnection { connection throws(EndpointSecurityError) in
+                    try connection.subscribe(to: newTypes)
+                }
+            } catch {
+                _ = router.remove(identifier)
+                throw error
+            }
+            return identifier
+        }
+    }
+
+    /// Runs `body` while no other change of the subscriptions can happen.
+    ///
+    /// Do not let go of closures of the library's clients in `body`. Releasing
+    /// one may run any code, also code that changes the subscriptions and would
+    /// wait for itself.
+    private func changeSubscriptions<Result>(
+        _ body: () throws(EndpointSecurityError) -> Result
+    ) throws(EndpointSecurityError) -> Result {
         subscriptionLock.lock()
         defer {
             subscriptionLock.unlock()
         }
-        // The receiver comes first: a message without one would be lost, and
-        // an authorization request without one would not be answered.
-        let (identifier, newTypes) = router.add(receiver, for: types)
-        do {
-            try withConnection { connection throws(EndpointSecurityError) in
-                try connection.subscribe(to: newTypes)
-            }
-        } catch {
-            _ = router.remove(identifier)
-            throw error
-        }
-        return identifier
+        return try body()
     }
 
     func removeReceiver(_ identifier: MessageRouter.SubscriberIdentifier) {
@@ -269,6 +290,9 @@ extension EndpointSecurityClient {
     /// to kinds that are rare or that matter: opening files happens thousands
     /// of times a second.
     ///
+    /// The client keeps `decide` until ``stopAuthorizing(_:)``. When `decide`
+    /// refers to the client strongly, the client stays alive until then.
+    ///
     /// - Parameters:
     ///   - kind: The kind. Only events that can be authorized compile.
     ///   - fallback: The answer when `decide` takes too long; see
@@ -291,42 +315,57 @@ extension EndpointSecurityClient {
             // The SDK the library was built with does not know the type yet.
             throw EndpointSecurityError(code: .invalidArgument, functionName: "es_subscribe")
         }
-        subscriptionLock.lock()
+        var unusedAuthorizers: [MessageRouter.Receiver] = []
         defer {
-            subscriptionLock.unlock()
+            unusedAuthorizers.removeAll()
         }
-        guard !authorizedTypes.contains(type) else {
-            throw EndpointSecurityError(code: .alreadyAuthorizing, functionName: "es_subscribe")
+        try changeSubscriptions { () throws(EndpointSecurityError) in
+            guard fallbacks[type] == nil else {
+                throw EndpointSecurityError(code: .alreadyAuthorizing, functionName: "es_subscribe")
+            }
+            let earlierAuthorizer = router.setAuthorizer({ [weak self] message in
+                // Without a client the connection is about to go, which ends
+                // the wait for an answer.
+                self?.handle(message, fallback: fallback, decide: decide)
+            }, for: type)
+            unusedAuthorizers += [earlierAuthorizer].compactMap(\.self)
+            do throws(EndpointSecurityError) {
+                try withConnection { connection throws(EndpointSecurityError) in
+                    try connection.subscribe(to: [type])
+                }
+            } catch {
+                unusedAuthorizers += [router.setAuthorizer({ _ in }, for: type)].compactMap(\.self)
+                throw error
+            }
+            fallbacks[type] = fallback.response
         }
-        router.setAuthorizer({ [weak self] message in
-            // Without a client the connection is about to go, which ends the
-            // wait for an answer.
-            self?.handle(message, fallback: fallback, decide: decide)
-        }, for: type)
-        try withConnection { connection throws(EndpointSecurityError) in
-            try connection.subscribe(to: [type])
-        }
-        authorizedTypes.insert(type)
     }
 
-    /// Stops deciding about one kind of event.
+    /// Stops deciding about one kind of event and releases the handler.
     ///
-    /// Requests that are already waiting still get their decision from the
-    /// handler. Does nothing when the client does not decide about the kind.
+    /// Requests the handler has received still get its decision. Ones that are
+    /// queued but have not reached it get the fallback. Does nothing when the
+    /// client does not decide about the kind.
     ///
     /// The corresponding C function is `es_unsubscribe`.
     public func stopAuthorizing<Event: AuthorizableEvent>(_ kind: EventKind<Event>) throws(EndpointSecurityError) {
-        subscriptionLock.lock()
+        var unusedAuthorizers: [MessageRouter.Receiver] = []
         defer {
-            subscriptionLock.unlock()
+            unusedAuthorizers.removeAll()
         }
-        guard let type = kind.authorizationType, authorizedTypes.contains(type) else {
-            return
+        try changeSubscriptions { () throws(EndpointSecurityError) in
+            guard let type = kind.authorizationType, let fallback = fallbacks[type] else {
+                return
+            }
+            try withConnection { connection throws(EndpointSecurityError) in
+                try connection.unsubscribe(from: [type])
+            }
+            let authorizer = router.setAuthorizer({ [weak self] message in
+                self?.respond(to: message, with: fallback)
+            }, for: type)
+            unusedAuthorizers += [authorizer].compactMap(\.self)
+            fallbacks[type] = nil
         }
-        try withConnection { connection throws(EndpointSecurityError) in
-            try connection.unsubscribe(from: [type])
-        }
-        authorizedTypes.remove(type)
     }
 
     private func handle<Event: AuthorizableEvent>(
@@ -346,7 +385,7 @@ extension EndpointSecurityClient {
             receivedAt: message.machTime, deadline: deadline, margin: answerMargin
         )
         let timeout = scheduler.schedule(at: fallbackTime) {
-            pending.answer(fallback.response)
+            pending.answerInstead(fallback.response)
         }
         pending.onAnswer { [scheduler] in
             scheduler.cancel(timeout)
@@ -355,8 +394,12 @@ extension EndpointSecurityClient {
             let decision = await decide(EventMessage(message: message, event: event))
             pending.answer(decision.response)
         }
-        pending.onAnswer {
-            task.cancel()
+        pending.onAnswerInstead {
+            // Cancelling runs the cancellation handlers of `decide`. If one
+            // blocks, it must not hold up the fallbacks of other requests.
+            Self.cancellationQueue.async {
+                task.cancel()
+            }
         }
     }
 

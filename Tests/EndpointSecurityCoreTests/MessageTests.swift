@@ -47,6 +47,28 @@ struct MessageTests {
         #expect(notification.deadline == nil)
     }
 
+    @Test("a notification says what became of the operation")
+    func result() {
+        func notification(_ configure: (inout es_result_t) -> Void) -> Message {
+            FabricatedMessage(ES_EVENT_TYPE_NOTIFY_OPEN).configure { configure(&$0.action.notify) }.message
+        }
+        let allowed = notification { $0.result.auth = ES_AUTH_RESULT_ALLOW }
+        #expect(allowed.result == .allowed)
+        #expect(allowed.result?.isDenied == false)
+        let denied = notification { $0.result.auth = ES_AUTH_RESULT_DENY }
+        #expect(denied.result == .denied)
+        #expect(denied.result?.isDenied == true)
+        let flags = notification {
+            $0.result_type = ES_RESULT_TYPE_FLAGS
+            $0.result.flags = 1
+        }
+        #expect(flags.result == .flags(1))
+        #expect(flags.result?.isDenied == false)
+        let noFlags = notification { $0.result_type = ES_RESULT_TYPE_FLAGS }
+        #expect(noFlags.result?.isDenied == true)
+        #expect(FabricatedMessage(ES_EVENT_TYPE_AUTH_OPEN, action: ES_ACTION_TYPE_AUTH).message.result == nil)
+    }
+
     @Test("the memory lives until the last copy of the message is gone")
     func lifetime() {
         let isDeallocated = OSAllocatedUnfairLock(initialState: false)

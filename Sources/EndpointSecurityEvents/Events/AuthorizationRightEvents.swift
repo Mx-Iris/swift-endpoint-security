@@ -127,8 +127,9 @@ public struct AuthorizationJudgementEvent: EndpointSecurityEvent {
     /// The corresponding C fields are `result_count` and `results`.
     public var results: [AuthorizationRightResult] {
         event.read { event in
-            UnsafeBufferPointer(start: event.pointee.results, count: event.pointee.result_count)
-                .map(AuthorizationRightResult.init)
+            UnsafeBufferPointer(
+                start: event.pointee.results, count: event.pointee.results == nil ? 0 : event.pointee.result_count
+            ).map(AuthorizationRightResult.init)
         }
     }
 }

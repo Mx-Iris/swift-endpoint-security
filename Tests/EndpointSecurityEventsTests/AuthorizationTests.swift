@@ -10,7 +10,7 @@ private let deny = AuthorizationDecision.deny.response
 struct PendingAuthorizationTests {
     private final class Recorder: Sendable {
         let responses = OSAllocatedUnfairLock(initialState: [AuthorizationResponse]())
-        let cancellationCount = OSAllocatedUnfairLock(initialState: 0)
+        let actionCount = OSAllocatedUnfairLock(initialState: 0)
     }
 
     private func makePending(_ recorder: Recorder) -> PendingAuthorization {
@@ -40,18 +40,35 @@ struct PendingAuthorizationTests {
         #expect(recorder.responses.withLock { $0 }.count == 1)
     }
 
-    @Test("an answer runs each cancellation once, also one that is added later")
-    func cancellations() {
+    @Test("an answer runs each action once, also one that is added later")
+    func actions() {
         let recorder = Recorder()
         let pending = makePending(recorder)
-        let count: @Sendable () -> Void = { recorder.cancellationCount.withLock { $0 += 1 } }
+        let count: @Sendable () -> Void = { recorder.actionCount.withLock { $0 += 1 } }
         pending.onAnswer(count)
-        #expect(recorder.cancellationCount.withLock { $0 } == 0)
+        #expect(recorder.actionCount.withLock { $0 } == 0)
         pending.answer(allow)
         pending.answer(allow)
-        #expect(recorder.cancellationCount.withLock { $0 } == 1)
+        #expect(recorder.actionCount.withLock { $0 } == 1)
         pending.onAnswer(count)
-        #expect(recorder.cancellationCount.withLock { $0 } == 2)
+        #expect(recorder.actionCount.withLock { $0 } == 2)
+    }
+
+    @Test("only the fallback runs the actions meant for it", arguments: [true, false])
+    func fallbackActions(fallsBack: Bool) {
+        let recorder = Recorder()
+        let pending = makePending(recorder)
+        let count: @Sendable () -> Void = { recorder.actionCount.withLock { $0 += 1 } }
+        pending.onAnswerInstead(count)
+        if fallsBack {
+            #expect(pending.answerInstead(deny))
+        } else {
+            #expect(pending.answer(deny))
+            #expect(!pending.answerInstead(allow))
+        }
+        pending.onAnswerInstead(count)
+        #expect(recorder.actionCount.withLock { $0 } == (fallsBack ? 2 : 0))
+        #expect(recorder.responses.withLock { $0 } == [deny])
     }
 
     @Test("the fallback comes a margin before the deadline, but not before half of the time", arguments: [

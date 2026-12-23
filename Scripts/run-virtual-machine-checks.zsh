@@ -79,18 +79,23 @@ for attempt in {1..20}; do ssh $connection $host true 2> /dev/null && break; sle
 ssh $connection $host 'rm -rf endpoint-security-checks-run && mkdir endpoint-security-checks-run' || exit 1
 scp -q $connection -r $staging/Entitled.app $staging/Unentitled.app ${host}:endpoint-security-checks-run/ || exit 1
 
-checkCode=0
+checkCode=0 ranChecks=false
 runChecks() { # <bundle> <requirement> [sudo]
     ssh $connection $host "${3:-} ./endpoint-security-checks-run/$1.app/Contents/MacOS/endpoint-security-checks $2 ${(qq)only}"
-    local code=$?
-    # A filter can leave a kind of check without any member.
-    (( code == 0 )) || [[ -n $only && $2 != root ]] || checkCode=1
+    case $? in
+        0) ranChecks=true ;;
+        # A filter can leave a kind of check without any member.
+        3) [[ -n $only ]] || checkCode=1 ;;
+        *) ranChecks=true; checkCode=1 ;;
+    esac
 }
+systemVersion=$(ssh $connection $host 'sw_vers -productVersion')
+[[ $systemVersion == <->.* ]] || { print -u2 "cannot read the system version of $host"; exit 1; }
 runChecks Unentitled unentitled 'sudo -n'
 runChecks Entitled ordinaryUser
 runChecks Entitled root 'sudo -n'
-systemVersion=$(ssh $connection $host 'sw_vers -productVersion')
 if (( ${systemVersion%%.*} >= 27 )); then runChecks Entitled descendants; fi
+$ranChecks || { print -u2 "no check matches"; checkCode=1; }
 
 if $testThere; then
     git -C $packageDirectory archive --format=tar HEAD |

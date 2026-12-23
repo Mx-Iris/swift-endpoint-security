@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 import EndpointSecurityEvents
 import System
 
@@ -119,6 +120,85 @@ let authorizationChecks: [Check] = [
         try client.stopAuthorizing(.exec)
         release.yield()
         try expectEqual(await outcome(of: child), .exited(status: 128 + SIGKILL), "the launch")
+    },
+    Check(name: "a handler that is replaced may own anything, also a subscription of the client") {
+        let client = try EndpointSecurityClient()
+        func authorizeOwningSubscription() throws {
+            let owned = try client.notifications(of: .fork)
+            try client.authorize(.exec, fallback: .allow) { _ in
+                withExtendedLifetime(owned) { .allow }
+            }
+        }
+        try authorizeOwningSubscription()
+        try client.stopAuthorizing(.exec)
+        try client.authorize(.exec, fallback: .allow) { _ in .allow }
+        try expectEqual(client.withConnection { try $0.subscriptions() }, [.authorizeExec], "after replacing")
+    },
+    Check(name: "stopping releases the handler and with it the client it captured") {
+        weak var releasedClient: EndpointSecurityClient?
+        do {
+            let client = try EndpointSecurityClient()
+            releasedClient = client
+            try client.authorize(.exec, fallback: .allow) { _ in
+                withExtendedLifetime(client) { .allow }
+            }
+            try ChildProcess("/usr/bin/true").wait()
+            try client.stopAuthorizing(.exec)
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        try expect(releasedClient == nil, "the client is still there")
+    },
+    Check(name: "a cancellation that blocks does not hold up other fallbacks", isSlow: true) {
+        let client = try EndpointSecurityClient(configuration: .init(answerMargin: .seconds(60)))
+        let gate = DispatchSemaphore(value: 0)
+        defer {
+            for _ in 0 ..< 3 { gate.signal() }
+        }
+        let longestWait = LockedValue(Duration.zero)
+        try client.authorize(.exec, fallback: .allow) { request in
+            guard request.event.arguments.contains("blocks-cancellation") else {
+                return .allow
+            }
+            if let deadline = request.message.deadline {
+                let interval = MachAbsoluteTime(rawValue: deadline.rawValue - request.message.machTime.rawValue)
+                longestWait.withValue { $0 = max($0, interval.duration / 2) }
+            }
+            await withTaskCancellationHandler {
+                try? await Task.sleep(for: .seconds(300))
+            } onCancel: {
+                gate.wait()
+            }
+            return .allow
+        }
+        let start = ContinuousClock.now
+        let child = try launchThroughShell(
+            "/usr/bin/true blocks-cancellation & /usr/bin/true blocks-cancellation & /usr/bin/true blocks-cancellation & wait"
+        )
+        // If one cancellation held up the next fallback, the system would kill
+        // this program at the deadline.
+        try expectEqual(await outcome(of: child), .exited(status: 0), "the launches")
+        let waited = start.duration(to: .now)
+        let expected = longestWait.withValue { $0 }
+        try expect(waited < expected + .seconds(1), "waited \(waited), expected \(expected)")
+    },
+    Check(name: "a notification tells whether the operation was denied") {
+        let client = try EndpointSecurityClient()
+        let launches = try client.notifications(of: .exec)
+        try client.authorize(.exec, fallback: .allow) { request in
+            request.event.arguments.contains("denied-and-reported") ? .deny : .allow
+        }
+        try ChildProcess("/usr/bin/true", "denied-and-reported").wait()
+        try ChildProcess("/usr/bin/true", "allowed-and-reported").wait()
+        var isDenied: [String: Bool] = [:]
+        for await message in launches {
+            if let argument = message.event.arguments.last, argument.hasSuffix("-and-reported") {
+                isDenied[argument] = message.isDenied
+                if argument.hasPrefix("allowed") {
+                    break
+                }
+            }
+        }
+        try expectEqual(isDenied, ["denied-and-reported": true, "allowed-and-reported": false], "reported results")
     },
     Check(name: "clients can come and go while they decide") {
         // Lets the last reference to a client go away in every place it can:

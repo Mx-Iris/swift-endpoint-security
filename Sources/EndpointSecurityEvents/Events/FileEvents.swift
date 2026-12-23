@@ -103,14 +103,25 @@ public struct CreateEvent: AuthorizableEvent {
         }
     }
 
+    /// The permissions the object is created with, or `nil` when it exists
+    /// already and has them in its status.
+    ///
+    /// The corresponding C field is `destination.new_path.mode`.
+    public var mode: mode_t? {
+        event.read { event in
+            event.pointee.destination_type == ES_DESTINATION_TYPE_NEW_PATH ? event.pointee.destination.new_path.mode : nil
+        }
+    }
+
     /// The access control list the object is created with, as text, or `nil`
     /// without one. Available since message version 2.
     ///
     /// The corresponding C field is `acl`.
     public var accessControlListText: String? {
-        event.read { event in
-            event.pointee.acl != nil ? accessControlListDescription(event.pointee.acl) : nil
+        guard event.message.version >= 2 else {
+            return nil
         }
+        return event.read { accessControlListDescription($0.pointee.acl) }
     }
 }
 

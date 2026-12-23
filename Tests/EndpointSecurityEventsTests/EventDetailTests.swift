@@ -50,6 +50,37 @@ struct EventDetailTests {
         #expect(try #require(SetAccessControlListEvent(clear.message)).accessControlListText == nil)
     }
 
+    @Test("the mode of a new object is known, the one of an existing object is in its status")
+    func createMode() throws {
+        let new = FabricatedMessage(ES_EVENT_TYPE_AUTH_CREATE, action: ES_ACTION_TYPE_AUTH)
+        new.configure {
+            $0.event.create.destination_type = ES_DESTINATION_TYPE_NEW_PATH
+            $0.event.create.destination.new_path.dir = new.file(path: "/directory")
+            $0.event.create.destination.new_path.filename = new.string("name")
+            $0.event.create.destination.new_path.mode = 0o4755
+        }
+        #expect(try #require(CreateEvent(new.message)).mode == 0o4755)
+        let existing = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_CREATE)
+        existing.configure { $0.event.create.destination.existing_file = existing.file(path: "/file") }
+        #expect(try #require(CreateEvent(existing.message)).mode == nil)
+    }
+
+    @Test("an old message has no access control list, whatever its memory holds")
+    func oldAccessControlList() throws {
+        let fabricated = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_CREATE, version: 1)
+            .configure { $0.event.create.acl = acl_t(bitPattern: 0xDEAD_BEEF) }
+        #expect(try #require(CreateEvent(fabricated.message)).accessControlListText == nil)
+    }
+
+    @Test("missing results of a judgement are empty")
+    func missingResults() throws {
+        let fabricated = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_AUTHORIZATION_JUDGEMENT)
+        let body = fabricated.allocate(es_event_authorization_judgement_t.self)
+        body.pointee.result_count = 2
+        fabricated.configure { $0.event.authorization_judgement = body }
+        #expect(try #require(AuthorizationJudgementEvent(fabricated.message)).results.isEmpty)
+    }
+
     @Test("missing arrays are empty")
     func missingArrays() throws {
         let fabricated = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_SU)

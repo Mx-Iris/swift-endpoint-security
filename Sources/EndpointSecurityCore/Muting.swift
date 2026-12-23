@@ -298,7 +298,8 @@ extension EndpointSecurityConnection {
     ///
     /// Before inverting ``MutingDimension/programPath`` or
     /// ``MutingDimension/targetPath``, unmute all paths of that kind.
-    /// Otherwise the system's default list becomes the selection.
+    /// Otherwise the system's default list becomes the selection. Inverting
+    /// ``MutingDimension/process`` selects the processes muted so far.
     ///
     /// The corresponding C function is `es_invert_muting`.
     public func invertMuting(of dimension: MutingDimension) throws(EndpointSecurityError) {

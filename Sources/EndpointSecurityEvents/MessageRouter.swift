@@ -75,7 +75,14 @@ final class MessageRouter: Sendable {
     ///
     /// An authorizer is replaced but never removed: requests that were queued
     /// before the subscription ended still need an answer.
-    func setAuthorizer(_ authorizer: @escaping Receiver, for type: EventType) {
-        state.withLock { $0.authorizers[type] = authorizer }
+    ///
+    /// - Returns: The authorizer before. It may own anything, and releasing it
+    ///   may run any code, so do that without holding a lock.
+    func setAuthorizer(_ authorizer: @escaping Receiver, for type: EventType) -> Receiver? {
+        state.withLock { state in
+            let earlierAuthorizer = state.authorizers[type]
+            state.authorizers[type] = authorizer
+            return earlierAuthorizer
+        }
     }
 }

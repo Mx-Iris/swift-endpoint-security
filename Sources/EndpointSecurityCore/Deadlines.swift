@@ -132,13 +132,15 @@ extension EndpointSecurityConnection {
 }
 
 extension Duration {
-    /// The number of milliseconds, limited to what the C functions take.
+    /// The number of milliseconds, limited to what the C functions take. Rounds
+    /// up: a deadline of 0 would pass before anybody can answer.
     fileprivate var wholeMilliseconds: UInt32 {
         let (seconds, attoseconds) = components
         guard seconds < Int64(UInt32.max) / 1000 else {
             return .max
         }
-        return UInt32(clamping: seconds * 1000 + attoseconds / 1_000_000_000_000_000)
+        let attosecondsPerMillisecond: Int64 = 1_000_000_000_000_000
+        return UInt32(clamping: seconds * 1000 + (attoseconds + attosecondsPerMillisecond - 1) / attosecondsPerMillisecond)
     }
 }
 #endif

@@ -45,7 +45,8 @@ struct EndpointSecurityChecks {
             print("not caused by any check: \(namesOfUnseenKinds().joined(separator: ", "))")
         }
         print("\(requirement.rawValue): \(passedCount) passed, \(failedCount) failed")
-        exit(failedCount == 0 && passedCount > 0 ? 0 : 1)
+        // 3 tells the script that the filter left nothing to run.
+        exit(failedCount > 0 ? 1 : passedCount > 0 ? 0 : 3)
     }
 
     /// The system may allow 30 seconds for an answer, so a slow check can take

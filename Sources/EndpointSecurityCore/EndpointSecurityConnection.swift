@@ -21,6 +21,9 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
     /// `nil` for a connection that is only lent to a handler.
     private let gate: HandlerGate?
 
+    /// Subscribing takes several calls, which must not mix with others.
+    private let subscriptionLock: OSAllocatedUnfairLock<Void>
+
     /// Which processes a connection watches.
     public struct Scope: Hashable, Sendable {
         fileprivate enum Storage: Hashable {
@@ -72,12 +75,15 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
         handler: @escaping @Sendable (borrowing EndpointSecurityConnection, Message) -> Void
     ) throws(EndpointSecurityError) {
         let gate = HandlerGate()
+        let subscriptionLock = OSAllocatedUnfairLock()
         let block: es_handler_block_t = { client, message in
             gate.enter {
                 // Lends the handler the client it was called for. The handler
                 // cannot keep a borrowed connection, so this one cannot
                 // outlive the call.
-                let connection = unsafe EndpointSecurityConnection(borrowing: client)
+                let connection = unsafe EndpointSecurityConnection(
+                    borrowing: client, subscriptionLock: subscriptionLock
+                )
                 unsafe handler(connection, Message(retaining: message))
             }
         }
@@ -103,11 +109,13 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
         }
         unsafe self.client = client
         self.gate = gate
+        self.subscriptionLock = subscriptionLock
     }
 
-    private init(borrowing client: OpaquePointer) {
+    private init(borrowing client: OpaquePointer, subscriptionLock: OSAllocatedUnfairLock<Void>) {
         unsafe self.client = client
         gate = nil
+        self.subscriptionLock = subscriptionLock
     }
 
     deinit {
@@ -183,6 +191,10 @@ extension EndpointSecurityConnection {
     ///
     /// The corresponding C function is `es_subscribe`.
     public func subscribe(to types: some Collection<EventType>) throws(EndpointSecurityError) {
+        subscriptionLock.lock()
+        defer {
+            subscriptionLock.unlock()
+        }
         let earlierTypes = try Set(subscriptions())
         let rawTypes = types.map(\.rawValue)
         if let error = unsafe EndpointSecurityError(
@@ -191,7 +203,7 @@ extension EndpointSecurityConnection {
             throw error
         }
         guard try Set(subscriptions()).isSuperset(of: types) else {
-            try unsubscribe(from: Set(types).subtracting(earlierTypes))
+            try removeSubscriptions(Set(types).subtracting(earlierTypes))
             throw EndpointSecurityError(code: .unsupportedEventType, functionName: "es_subscribe")
         }
     }
@@ -201,6 +213,14 @@ extension EndpointSecurityConnection {
     ///
     /// The corresponding C function is `es_unsubscribe`.
     public func unsubscribe(from types: some Collection<EventType>) throws(EndpointSecurityError) {
+        subscriptionLock.lock()
+        defer {
+            subscriptionLock.unlock()
+        }
+        try removeSubscriptions(types)
+    }
+
+    private func removeSubscriptions(_ types: some Collection<EventType>) throws(EndpointSecurityError) {
         let rawTypes = types.map(\.rawValue)
         if let error = unsafe EndpointSecurityError(
             es_unsubscribe(client, rawTypes, UInt32(rawTypes.count)), functionName: "es_unsubscribe"
@@ -213,6 +233,10 @@ extension EndpointSecurityConnection {
     ///
     /// The corresponding C function is `es_unsubscribe_all`.
     public func unsubscribeFromAll() throws(EndpointSecurityError) {
+        subscriptionLock.lock()
+        defer {
+            subscriptionLock.unlock()
+        }
         if let error = unsafe EndpointSecurityError(es_unsubscribe_all(client), functionName: "es_unsubscribe_all") {
             throw error
         }

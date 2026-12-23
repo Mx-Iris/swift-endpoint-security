@@ -31,6 +31,13 @@ public struct EventMessage<Event: EndpointSecurityEvent>: Sendable {
         message.process
     }
 
+    /// Whether a client denied the operation, so that it did not happen. Such
+    /// operations are reported like all others. Always `false` for an
+    /// authorization request.
+    public var isDenied: Bool {
+        message.result?.isDenied ?? false
+    }
+
     /// When the event happened, as the time since the Unix epoch.
     public var timestamp: Duration {
         message.timestamp
