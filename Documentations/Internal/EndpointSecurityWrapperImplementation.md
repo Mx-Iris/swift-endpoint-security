@@ -67,7 +67,9 @@ macOS 27 的声明在 Xcode 26 里不存在，用 `#if compiler(>=6.4)` 区分�
 
 ## 真实触发过与没触发过的事件
 
-73 种在虚拟机里真实触发并核对过。下面 33 种只有单元测试：
+61 种在虚拟机里真实触发，并核对了内容。另有 12 种收到过，但没有核对内容：`getTask`、`getTaskName`、`processCheck`、六种 `set…uid` / `set…gid`、`fsgetpath`、`getattrlist`、`setattrlist`。
+
+下面 33 种只有单元测试：
 
 - 文件：`copyfile`、`exchangedata`、`searchfs`、`fileProviderMaterialize`、`fileProviderUpdate`
 - 进程：`getTaskRead`、`getTaskInspect`、`processSuspendResume`、`remoteThreadCreate`、`trace`、`codeSignatureInvalidated`

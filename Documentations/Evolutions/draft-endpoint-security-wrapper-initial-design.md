@@ -362,12 +362,12 @@ C1. **检查点：能写监控工具了** —— 依赖：步骤 5
    - 依赖：步骤 5
    - 行为：每个字段与头文件说明一致；打开文件可以只放行部分标志；目标文件不存在时给出目录加文件名
    - 验收：`swift test`；虚拟机检查里对临时文件逐个触发能用普通命令触发的事件，不能触发的在输出里列名
-   - 证据：`PASS file events report what was done to the files`：真实触发 24 种里的 21 种并核对内容；没触发的 3 种（`copyfile`、`exchangedata`、`searchfs`）只有单元测试
+   - 证据：`PASS file events report what was done to the files`：24 种里真实触发 20 种并核对内容，`fsgetpath` 收到过没核对，其余 3 种只有单元测试
 7. **文件属性、挂载与文件提供者类事件** —— 16 种
    - 依赖：步骤 5
    - 行为：同步骤 6；挂载事件给出挂载点与来源
    - 验收：同步骤 6；挂载用临时磁盘映像触发
-   - 证据：同上一项检查，加 `PASS mounting reports the file system and where it is stored`：触发 16 种里的 12 种以上，两种文件提供者事件只有单元测试
+   - 证据：同上一项检查，加 `PASS mounting reports the file system and where it is stored`：16 种里触发 12 种并核对内容，`getattrlist`、`setattrlist` 收到过没核对，两种文件提供者事件只有单元测试
 8. **内核、设备与进程间通信类事件** —— 11 种
    - 依赖：步骤 5
    - 行为：同步骤 6；Unix 套接字与 XPC 事件给出服务名或路径
