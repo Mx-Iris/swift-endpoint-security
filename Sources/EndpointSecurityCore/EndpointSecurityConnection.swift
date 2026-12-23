@@ -175,13 +175,24 @@ extension EndpointSecurityConnection {
     /// Only subscribe to an authorization type when every request will be
     /// answered: the process that caused it waits until then.
     ///
+    /// - Throws: ``EndpointSecurityError``, with
+    ///   ``EndpointSecurityError/Code/unsupportedEventType`` when the running
+    ///   system does not know one of the types. The C function ignores such a
+    ///   type and reports success, which would leave a client that is meant to
+    ///   stop something waiting for requests that never come.
+    ///
     /// The corresponding C function is `es_subscribe`.
     public func subscribe(to types: some Collection<EventType>) throws(EndpointSecurityError) {
+        let earlierTypes = try Set(subscriptions())
         let rawTypes = types.map(\.rawValue)
         if let error = unsafe EndpointSecurityError(
             es_subscribe(client, rawTypes, UInt32(rawTypes.count)), functionName: "es_subscribe"
         ) {
             throw error
+        }
+        guard try Set(subscriptions()).isSuperset(of: types) else {
+            try unsubscribe(from: Set(types).subtracting(earlierTypes))
+            throw EndpointSecurityError(code: .unsupportedEventType, functionName: "es_subscribe")
         }
     }
 

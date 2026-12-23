@@ -71,6 +71,21 @@ let authorizationChecks: [Check] = [
         try expectEqual(target.wait(), .killed(signal: SIGUSR1), "the target")
         try expect(!wasAsked.withValue { $0 }, "the client was asked")
     },
+    Check(name: "deciding about something the system does not ask about fails, and can be tried again") {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            return
+        }
+        if #available(macOS 14.0, *) {
+            let client = try EndpointSecurityClient()
+            for _ in 0 ..< 2 {
+                try expectError(.unsupportedEventType) {
+                    try client.authorize(.xpcConnect, fallback: .allow) { _ in .allow }
+                }
+            }
+        }
+        #endif
+    },
     Check(name: "a kind can only be decided once at a time, and again after stopping") {
         let client = try EndpointSecurityClient()
         try client.authorize(.exec, fallback: .allow) { _ in .allow }

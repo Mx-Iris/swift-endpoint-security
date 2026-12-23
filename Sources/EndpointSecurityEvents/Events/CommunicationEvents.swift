@@ -81,7 +81,7 @@ public struct UnixDomainSocketConnectEvent: AuthorizableEvent {
 /// A process connects to an XPC service.
 ///
 /// The corresponding C type is `es_event_xpc_connect_t`.
-public struct XPCConnectEvent: AuthorizableEvent {
+public struct XPCConnectEvent: EndpointSecurityEvent {
     private let event: MessagePart<es_event_xpc_connect_t>
 
     public init?(_ message: Message) {
@@ -105,6 +105,13 @@ public struct XPCConnectEvent: AuthorizableEvent {
         XPCDomainType(rawValue: event.read { $0.pointee.service_domain_type.rawValue })
     }
 }
+
+#if compiler(>=6.4) // The request first appears in the macOS 27 SDK.
+/// Connections can be authorized since macOS 27. On an older system,
+/// ``EndpointSecurityClient/authorize(_:fallback:decide:)`` throws
+/// ``EndpointSecurityError/Code/unsupportedEventType``.
+extension XPCConnectEvent: AuthorizableEvent {}
+#endif
 
 #if compiler(>=6.4) // The event first appears in the macOS 27 SDK.
 /// A process registers a service with `launchd`.

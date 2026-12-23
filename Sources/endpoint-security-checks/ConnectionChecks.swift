@@ -78,6 +78,22 @@ let connectionChecks: [Check] = [
         try recorder.waitForMessage("the exit") { isExit($0, of: child) }
         try expect(!recorder.messages.contains { $0.type == .notifyExec }, "a launch arrived")
     },
+    Check(name: "subscribing to a type the system does not know fails instead of doing nothing") {
+        let connection = try EndpointSecurityConnection { _, _ in }
+        try expectError(.unsupportedEventType) {
+            try connection.subscribe(to: [EventType(rawValue: es_event_type_t(rawValue: 60_000))])
+        }
+        // Nothing is left half done.
+        try expectError(.unsupportedEventType) {
+            try connection.subscribe(to: [.notifyExec, EventType(rawValue: es_event_type_t(rawValue: 60_000))])
+        }
+        try expectEqual(connection.subscriptions(), [], "after failing")
+        try connection.subscribe(to: [.notifyFork])
+        try expectError(.unsupportedEventType) {
+            try connection.subscribe(to: [.notifyFork, .notifyExec, EventType(rawValue: es_event_type_t(rawValue: 60_000))])
+        }
+        try expectEqual(connection.subscriptions(), [.notifyFork], "an earlier subscription")
+    },
     Check(name: "denying a launch kills the new process, allowing lets it run") {
         let connection = try EndpointSecurityConnection { connection, message in
             try? connection.respond(

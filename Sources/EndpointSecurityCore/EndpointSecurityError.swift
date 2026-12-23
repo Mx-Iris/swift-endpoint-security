@@ -36,6 +36,7 @@ extension EndpointSecurityError {
             case duplicateResponse
             case wrongResponseKind
             case throttled
+            case unsupportedEventType
             case alreadyAuthorizing
             case operationFailed
         }
@@ -96,6 +97,12 @@ extension EndpointSecurityError {
         /// The call was made too often in a short time.
         public static var throttled: Code {
             Code(.throttled)
+        }
+
+        /// The running system does not know the type of event. The client is not
+        /// subscribed to any of the types of the call.
+        public static var unsupportedEventType: Code {
+            Code(.unsupportedEventType)
         }
 
         /// The client already has a handler that authorizes this event.

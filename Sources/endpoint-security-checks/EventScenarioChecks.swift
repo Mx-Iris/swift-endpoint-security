@@ -212,7 +212,13 @@ private struct Recording {
 
     init() throws {
         let client = try EndpointSecurityClient(configuration: .init(mutesCurrentProcess: false))
-        events = try client.notifications(of: Set(SecurityEvent.modeledKinds), bufferingNewest: 1_000_000)
+        let knownKinds = client.withConnection { connection in
+            SecurityEvent.modeledKinds.filter { kind in
+                defer { try? connection.unsubscribe(from: [kind.notificationType]) }
+                return (try? connection.subscribe(to: [kind.notificationType])) != nil
+            }
+        }
+        events = try client.notifications(of: Set(knownKinds), bufferingNewest: 1_000_000)
     }
 
     /// Waits until everything that has happened so far has arrived.
