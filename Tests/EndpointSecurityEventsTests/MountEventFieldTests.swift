@@ -18,14 +18,14 @@ struct MountEventFieldTests {
             withUnsafeMutableBytes(of: &fileSystem.pointee.f_fstypename) { $0.copyBytes(from: "apfs".utf8) }
             fileSystem.pointee.f_flags = 1
             $0.event.mount.statfs = fileSystem
-            $0.event.mount.disposition = es_mount_disposition_t(rawValue: 1)
+            $0.event.mount.disposition = es_mount_disposition_t(rawValue: 3)
         }
         let event = try #require(MountEvent(message.message))
         #expect(event.fileSystem.mountPoint == "/Volumes/Test")
         #expect(event.fileSystem.source == "/dev/disk9s1")
         #expect(event.fileSystem.typeName == "apfs")
         #expect(event.fileSystem.rawValue.f_flags == 1)
-        #expect(event.disposition?.rawValue == 1)
+        #expect(event.disposition?.rawValue == 3)
     }
 
     @Test
@@ -64,7 +64,7 @@ struct MountEventFieldTests {
             fileSystem.pointee.f_flags = 1
             $0.event.remount.statfs = fileSystem
             $0.event.remount.remount_flags = 14
-            $0.event.remount.disposition = es_mount_disposition_t(rawValue: 1)
+            $0.event.remount.disposition = es_mount_disposition_t(rawValue: 3)
         }
         let event = try #require(RemountEvent(message.message))
         #expect(event.fileSystem.mountPoint == "/Volumes/Test")
@@ -72,7 +72,7 @@ struct MountEventFieldTests {
         #expect(event.fileSystem.typeName == "apfs")
         #expect(event.fileSystem.rawValue.f_flags == 1)
         #expect(event.remountFlags == 14)
-        #expect(event.disposition?.rawValue == 1)
+        #expect(event.disposition?.rawValue == 3)
     }
 
     @Test

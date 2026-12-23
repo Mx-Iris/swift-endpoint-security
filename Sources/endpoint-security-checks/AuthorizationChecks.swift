@@ -6,8 +6,15 @@ import System
 /// A child whose launch is asked about in a process of its own. `posix_spawn`
 /// waits for the decision about the launch, so this program cannot start a
 /// child directly that it wants to hold back.
-private func launchThroughShell(_ command: String) throws(CheckFailure) -> ChildProcess {
-    try ChildProcess("/bin/sh", "-c", command)
+///
+/// The launch of the shell waits for a decision as well, so it must not block
+/// one of the few threads that run handlers. With as many slow checks as
+/// threads, nobody would be left to decide.
+private func launchThroughShell(_ command: String) async throws -> ChildProcess {
+    try await withCheckedThrowingContinuation { continuation in
+        let thread = ThreadBody { continuation.resume(with: Result { try ChildProcess("/bin/sh", "-c", command) }) }
+        thread.start()
+    }
 }
 
 /// Waits for `child` without blocking the threads that run handlers.
@@ -16,6 +23,16 @@ private func outcome(of child: ChildProcess) async -> ChildProcess.Outcome {
         let thread = ThreadBody { continuation.resume(returning: child.wait()) }
         thread.start()
     }
+}
+
+/// When a client with the longest margin answers `message` itself: after half
+/// of the time that is left when it is asked.
+private func expectedFallback(for message: Message) -> ContinuousClock.Instant {
+    let now = MachAbsoluteTime.now
+    guard let deadline = message.deadline, deadline > now else {
+        return .now
+    }
+    return .now + MachAbsoluteTime(rawValue: deadline.rawValue - now.rawValue).duration / 2
 }
 
 let authorizationChecks: [Check] = [
@@ -48,6 +65,7 @@ let authorizationChecks: [Check] = [
         close(open(path, O_CREAT | O_WRONLY, 0o600))
         defer { unlink(path) }
         let client = try EndpointSecurityClient()
+        let opens = try client.notifications(of: .open)
         try client.authorize(.open, fallback: .allow) { request in
             request.event.file.path.string == path ? .allow(only: .read) : .allow(cachesResult: true)
         }
@@ -55,6 +73,21 @@ let authorizationChecks: [Check] = [
         try expect(
             ChildProcess("/bin/sh", "-c", "echo text >> \(path)").wait() != .exited(status: 0), "writing was allowed"
         )
+        let reading = try await first(in: opens, "the open for reading") { $0.event.file.path.string == path }
+        try expect(!reading.isDenied, "reading is reported as denied: \(reading.event.flags)")
+        let writing = try await first(in: opens, "the open for writing") { $0.event.file.path.string == path }
+        try expect(writing.isDenied, "writing is reported as done: \(writing.event.flags)")
+
+        // Any flag that is not allowed makes the open fail, also a harmless one.
+        for flags in [O_RDONLY, O_RDONLY | O_NONBLOCK, O_RDONLY | O_CLOEXEC, O_RDWR, O_RDONLY | O_SHLOCK] {
+            let hasOpened = try ChildProcess(
+                "/usr/bin/perl", "-e", "sysopen(my $file, $ARGV[0], $ARGV[1]) or exit 1", path, String(flags)
+            ).wait() == .exited(status: 0)
+            let message = try await first(in: opens, "the open with \(flags)") { $0.event.file.path.string == path }
+            try expectEqual(
+                message.isDenied, !hasOpened, "whether flags \(message.event.flags.rawValue) are reported as denied"
+            )
+        }
     },
     Check(name: "the system does not ask a client about its own process") {
         // Handlers rely on this: they may open files and send signals while
@@ -115,7 +148,7 @@ let authorizationChecks: [Check] = [
             for await _ in releases { break }
             return .deny
         }
-        let child = try launchThroughShell("/usr/bin/true held-while-stopping & wait $!")
+        let child = try await launchThroughShell("/usr/bin/true held-while-stopping & wait $!")
         for await _ in arrivals { break }
         try client.stopAuthorizing(.exec)
         release.yield()
@@ -148,21 +181,66 @@ let authorizationChecks: [Check] = [
         try await Task.sleep(for: .milliseconds(200))
         try expect(releasedClient == nil, "the client is still there")
     },
+    Check(name: "a handler that never returns does not keep its client after the fallback", isSlow: true) {
+        weak var releasedClient: EndpointSecurityClient?
+        let stuckHandler = LockedValue<CheckedContinuation<Void, Never>?>(nil)
+        defer {
+            stuckHandler.withValue { $0 }?.resume()
+        }
+        do {
+            let client = try EndpointSecurityClient(configuration: .init(answerMargin: .seconds(60)))
+            releasedClient = client
+            try client.authorize(.exec, fallback: .allow) { request in
+                if request.event.arguments.contains("never-returns") {
+                    // Unlike sleeping, this does not end with a cancellation.
+                    await withCheckedContinuation { continuation in
+                        stuckHandler.withValue { $0 = continuation }
+                    }
+                }
+                return .allow
+            }
+            let child = try await launchThroughShell("/usr/bin/basename never-returns > /dev/null & wait $!")
+            try expectEqual(await outcome(of: child), .exited(status: 0), "the launch")
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        try expect(stuckHandler.withValue { $0 != nil }, "the handler was not asked")
+        try expect(releasedClient == nil, "the client is still there")
+    },
+    // The system asks about the launches of one program one after the other,
+    // so checks that run at the same time and hold launches use one program
+    // each.
+    Check(name: "a request that waited behind another one still gets the time for its handler", isSlow: true) {
+        let client = try EndpointSecurityClient(configuration: .init(answerMargin: .seconds(60)))
+        let wasAsked = LockedValue(false)
+        try client.authorize(.exec, fallback: .allow) { request in
+            if request.event.arguments.contains("holds-the-next") {
+                try? await Task.sleep(for: .seconds(300))
+            } else if request.event.arguments.contains("waits-behind") {
+                wasAsked.withValue { $0 = true }
+                let time = ContinuousClock.now.duration(to: expectedFallback(for: request.message))
+                try? await Task.sleep(for: time * 2 / 3)
+                return .deny
+            }
+            return .allow
+        }
+        let child = try await launchThroughShell(
+            "/usr/bin/printf holds-the-next > /dev/null & /bin/sleep 0.2; /usr/bin/printf waits-behind & wait $!"
+        )
+        try expectEqual(await outcome(of: child), .exited(status: 128 + SIGKILL), "the launch behind the held one")
+        try expect(wasAsked.withValue { $0 }, "the handler was not asked")
+    },
     Check(name: "a cancellation that blocks does not hold up other fallbacks", isSlow: true) {
         let client = try EndpointSecurityClient(configuration: .init(answerMargin: .seconds(60)))
         let gate = DispatchSemaphore(value: 0)
         defer {
             for _ in 0 ..< 3 { gate.signal() }
         }
-        let longestWait = LockedValue(Duration.zero)
+        let expectedFallbacks = LockedValue<[ContinuousClock.Instant]>([])
         try client.authorize(.exec, fallback: .allow) { request in
             guard request.event.arguments.contains("blocks-cancellation") else {
                 return .allow
             }
-            if let deadline = request.message.deadline {
-                let interval = MachAbsoluteTime(rawValue: deadline.rawValue - request.message.machTime.rawValue)
-                longestWait.withValue { $0 = max($0, interval.duration / 2) }
-            }
+            expectedFallbacks.withValue { $0.append(expectedFallback(for: request.message)) }
             await withTaskCancellationHandler {
                 try? await Task.sleep(for: .seconds(300))
             } onCancel: {
@@ -170,16 +248,18 @@ let authorizationChecks: [Check] = [
             }
             return .allow
         }
-        let start = ContinuousClock.now
-        let child = try launchThroughShell(
-            "/usr/bin/true blocks-cancellation & /usr/bin/true blocks-cancellation & /usr/bin/true blocks-cancellation & wait"
-        )
+        let child = try await launchThroughShell("""
+            for program in echo test expr; do /bin/$program blocks-cancellation > /dev/null & done
+            wait
+            """)
         // If one cancellation held up the next fallback, the system would kill
         // this program at the deadline.
         try expectEqual(await outcome(of: child), .exited(status: 0), "the launches")
-        let waited = start.duration(to: .now)
-        let expected = longestWait.withValue { $0 }
-        try expect(waited < expected + .seconds(1), "waited \(waited), expected \(expected)")
+        let end = ContinuousClock.now
+        let expected = expectedFallbacks.withValue { $0 }
+        try expectEqual(expected.count, 3, "held launches")
+        let delay = (expected.max() ?? end).duration(to: end)
+        try expect(delay < .seconds(1), "the last fallback was \(delay) late")
     },
     Check(name: "a notification tells whether the operation was denied") {
         let client = try EndpointSecurityClient()
@@ -203,7 +283,7 @@ let authorizationChecks: [Check] = [
     Check(name: "clients can come and go while they decide") {
         // Lets the last reference to a client go away in every place it can:
         // here, in the handler of Endpoint Security, and in a decision.
-        let load = try launchThroughShell("i=0; while [ $i -lt 400 ]; do /usr/bin/true; i=$((i+1)); done")
+        let load = try await launchThroughShell("i=0; while [ $i -lt 400 ]; do /usr/bin/true || exit 1; i=$((i+1)); done")
         for _ in 0 ..< 100 {
             var client: EndpointSecurityClient? = try EndpointSecurityClient()
             try client?.authorize(.exec, fallback: .allow) { _ in .allow }
@@ -217,48 +297,58 @@ let authorizationChecks: [Check] = [
         // a client waits, so this asks for the longest margin.
         let client = try EndpointSecurityClient(configuration: .init(answerMargin: .seconds(60)))
         let wasCancelled = LockedValue(false)
-        let allowedInterval = LockedValue(Duration.zero)
+        let expected = LockedValue<ContinuousClock.Instant?>(nil)
         try client.authorize(.exec, fallback: .deny) { request in
             guard request.event.arguments.contains("never-decided") else {
                 return .allow
             }
-            if let deadline = request.message.deadline {
-                let interval = MachAbsoluteTime(rawValue: deadline.rawValue - request.message.machTime.rawValue)
-                allowedInterval.withValue { $0 = interval.duration }
-            }
+            expected.withValue { $0 = expectedFallback(for: request.message) }
             try? await Task.sleep(for: .seconds(300))
             wasCancelled.withValue { [isCancelled = Task.isCancelled] in $0 = isCancelled }
             return .allow
         }
         let start = ContinuousClock.now
-        let child = try launchThroughShell("/usr/bin/true never-decided & wait $!")
+        let child = try await launchThroughShell("/usr/bin/true never-decided & wait $!")
         try expectEqual(await outcome(of: child), .exited(status: 128 + SIGKILL), "the launch")
-        let waited = start.duration(to: .now)
-        let expected = allowedInterval.withValue { $0 } / 2
-        try expect(expected > .seconds(1), "the system allowed only \(expected * 2)")
-        try expect(waited >= expected && waited < expected + .milliseconds(300), "waited \(waited), expected \(expected)")
+        let end = ContinuousClock.now
+        guard let expected = expected.withValue({ $0 }) else {
+            throw CheckFailure("the handler was not asked")
+        }
+        try expect(start.duration(to: expected) > .seconds(1), "the system allowed only \(start.duration(to: expected))")
+        let delay = expected.duration(to: end)
+        try expect(delay > .milliseconds(-10) && delay < .milliseconds(300), "the fallback was \(delay) late")
         try await Task.sleep(for: .milliseconds(100))
         try expect(wasCancelled.withValue { $0 }, "the handler was not cancelled")
         // The client is still at work.
-        try expectEqual(ChildProcess("/usr/bin/true", "afterwards").wait(), .exited(status: 0), "a later launch")
+        let later = try await launchThroughShell("/usr/bin/true afterwards")
+        try expectEqual(await outcome(of: later), .exited(status: 0), "a later launch")
     },
     Check(name: "300 requests that nobody decides are all answered in time", isSlow: true) {
+        // Signals, because launches of one program would wait for each other.
         let client = try EndpointSecurityClient(configuration: .init(answerMargin: .seconds(60)))
-        let heldCount = LockedValue(0)
-        try client.authorize(.exec, fallback: .allow) { request in
-            if request.event.arguments.contains("one-of-many") {
-                heldCount.withValue { $0 += 1 }
+        let target = try ChildProcess("/bin/sleep", "60")
+        let expectedFallbacks = LockedValue<[ContinuousClock.Instant]>([])
+        try client.authorize(.signal, fallback: .allow) { request in
+            if request.event.signal.rawValue == SIGWINCH,
+               request.event.target.processIdentifier.rawValue == target.identifier {
+                expectedFallbacks.withValue { $0.append(expectedFallback(for: request.message)) }
                 try? await Task.sleep(for: .seconds(300))
             }
             return .allow
         }
-        let child = try launchThroughShell("""
+        let child = try await launchThroughShell("""
             pids=; i=0
-            while [ $i -lt 300 ]; do /usr/bin/true one-of-many & pids="$pids $!"; i=$((i+1)); done
+            while [ $i -lt 300 ]; do /bin/kill -WINCH \(target.identifier) & pids="$pids $!"; i=$((i+1)); done
             for pid in $pids; do wait $pid || exit 1; done
             """)
-        try expectEqual(await outcome(of: child), .exited(status: 0), "the launches")
-        try expectEqual(heldCount.withValue { $0 }, 300, "held requests")
+        try expectEqual(await outcome(of: child), .exited(status: 0), "sending the signals")
+        let end = ContinuousClock.now
+        let expected = expectedFallbacks.withValue { $0 }
+        try expectEqual(expected.count, 300, "held requests")
+        let delay = (expected.max() ?? end).duration(to: end)
+        try expect(delay < .seconds(1), "the last fallback was \(delay) late")
+        kill(target.identifier, SIGKILL)
+        target.wait()
     },
     // What the library was made for: a command that would kill many processes
     // at once is stopped before it starts, and one that hides in a script is

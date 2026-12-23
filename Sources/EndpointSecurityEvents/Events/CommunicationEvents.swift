@@ -207,8 +207,8 @@ public struct BootstrapLookUpEvent: AuthorizableEvent {
             } else {
                 .job(
                     label: String(pointer.pointee.target.job.job_label),
-                    teamIdentifier: pointer.pointee.target.job.lwcr.map { String($0.pointee.team_id) },
-                    signingIdentifier: pointer.pointee.target.job.lwcr.map { String($0.pointee.signing_id) }
+                    teamIdentifier: pointer.pointee.target.job.lwcr.flatMap { String(ifPresent: $0.pointee.team_id) },
+                    signingIdentifier: pointer.pointee.target.job.lwcr.flatMap { String(ifPresent: $0.pointee.signing_id) }
                 )
             }
         }

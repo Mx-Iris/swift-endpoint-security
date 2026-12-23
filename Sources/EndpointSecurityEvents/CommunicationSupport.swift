@@ -75,6 +75,7 @@ public enum BootstrapTarget: Sendable {
     case process(SecurityProcess?, auditToken: AuditToken, jobLabel: String)
 
     /// A job that `launchd` starts on demand, with the signature it requires
-    /// of the program, if any.
+    /// of the program. An identifier is `nil` when the requirement does not
+    /// mention it or there is no requirement.
     case job(label: String, teamIdentifier: String?, signingIdentifier: String?)
 }

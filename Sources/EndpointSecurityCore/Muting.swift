@@ -1,5 +1,4 @@
 package import EndpointSecurity
-public import System
 
 /// How a muted path is compared, and with which path of an event.
 ///
@@ -88,8 +87,8 @@ public struct MutingDimension: Hashable, Sendable {
 ///
 /// The corresponding C type is `es_muted_path_t`.
 public struct MutedPath: Hashable, Sendable {
-    /// The muted path.
-    public var path: FilePath
+    /// The muted path or prefix, exactly as it was muted.
+    public var path: String
 
     /// How the path is compared.
     public var match: PathMatch
@@ -190,19 +189,25 @@ extension EndpointSecurityConnection {
     /// Paths are compared after symbolic links are resolved, so muting `/tmp`
     /// has no effect while `/private/tmp` does.
     ///
-    /// - Parameter types: The types to mute, or `nil` for all.
+    /// - Parameters:
+    ///   - path: The path, which is compared character by character. As a
+    ///     prefix `/Users/a` also covers `/Users/ab`; end it with a slash to
+    ///     cover one directory. This is text because `FilePath` drops that
+    ///     slash.
+    ///   - match: What the path is compared with.
+    ///   - types: The types to mute, or `nil` for all.
     ///
     /// The corresponding C functions are `es_mute_path` and
     /// `es_mute_path_events`.
     public func mute(
-        _ path: FilePath, matching match: PathMatch, for types: [EventType]? = nil
+        _ path: String, matching match: PathMatch, for types: [EventType]? = nil
     ) throws(EndpointSecurityError) {
         let rawTypes = types?.map(\.rawValue)
-        let result = unsafe path.withPlatformString { platformString in
+        let result = path.withCString { cString in
             if let rawTypes {
-                unsafe es_mute_path_events(client, platformString, match.pathType, rawTypes, rawTypes.count)
+                unsafe es_mute_path_events(client, cString, match.pathType, rawTypes, rawTypes.count)
             } else {
-                unsafe es_mute_path(client, platformString, match.pathType)
+                unsafe es_mute_path(client, cString, match.pathType)
             }
         }
         if let error = EndpointSecurityError(
@@ -214,19 +219,23 @@ extension EndpointSecurityConnection {
 
     /// Delivers events that involve a muted path again.
     ///
-    /// - Parameter types: The types to unmute, or `nil` for all.
+    /// - Parameters:
+    ///   - path: The path as it was muted. Unmuting a different one does nothing
+    ///     and succeeds, even when it only lacks a slash at the end.
+    ///   - match: What the path was compared with.
+    ///   - types: The types to unmute, or `nil` for all.
     ///
     /// The corresponding C functions are `es_unmute_path` and
     /// `es_unmute_path_events`.
     public func unmute(
-        _ path: FilePath, matching match: PathMatch, for types: [EventType]? = nil
+        _ path: String, matching match: PathMatch, for types: [EventType]? = nil
     ) throws(EndpointSecurityError) {
         let rawTypes = types?.map(\.rawValue)
-        let result = unsafe path.withPlatformString { platformString in
+        let result = path.withCString { cString in
             if let rawTypes {
-                unsafe es_unmute_path_events(client, platformString, match.pathType, rawTypes, rawTypes.count)
+                unsafe es_unmute_path_events(client, cString, match.pathType, rawTypes, rawTypes.count)
             } else {
-                unsafe es_unmute_path(client, platformString, match.pathType)
+                unsafe es_unmute_path(client, cString, match.pathType)
             }
         }
         if let error = EndpointSecurityError(
@@ -281,7 +290,7 @@ extension EndpointSecurityConnection {
         }
         return unsafe UnsafeBufferPointer(start: list.pointee.paths, count: list.pointee.count).map { mutedPath in
             unsafe MutedPath(
-                path: FilePath(String(mutedPath.path)),
+                path: String(mutedPath.path),
                 match: PathMatch(rawValue: mutedPath.type.rawValue),
                 types: UnsafeBufferPointer(start: mutedPath.events, count: mutedPath.event_count)
                     .map(EventType.init(rawValue:))

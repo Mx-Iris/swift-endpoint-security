@@ -8,17 +8,24 @@ final class PendingAuthorization: Sendable {
         case fellBack
     }
 
-    private struct State {
-        var outcome: Outcome?
+    private struct Waiting {
+        var send: @Sendable (AuthorizationResponse) -> Void
         var answerActions: [@Sendable () -> Void] = []
         var fallbackActions: [@Sendable () -> Void] = []
     }
 
-    private let state = OSAllocatedUnfairLock(initialState: State())
-    private let send: @Sendable (AuthorizationResponse) -> Void
+    /// An answered request lets go of everything it needed for the answer. The
+    /// task of a handler that never returns keeps the request forever, and must
+    /// not keep the client with it.
+    private enum State {
+        case waiting(Waiting)
+        case answered(Outcome)
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
 
     init(send: @escaping @Sendable (AuthorizationResponse) -> Void) {
-        self.send = send
+        state = OSAllocatedUnfairLock(initialState: .waiting(Waiting(send: send)))
     }
 
     /// Sends the decision of the handler unless the request has been answered.
@@ -41,10 +48,12 @@ final class PendingAuthorization: Sendable {
     /// The action must be short: it runs where the answer is given.
     func onAnswer(_ action: @escaping @Sendable () -> Void) {
         let isAnswered = state.withLock { state in
-            if state.outcome == nil {
-                state.answerActions.append(action)
+            guard case .waiting(var waiting) = state else {
+                return true
             }
-            return state.outcome != nil
+            waiting.answerActions.append(action)
+            state = .waiting(waiting)
+            return false
         }
         if isAnswered {
             action()
@@ -54,10 +63,14 @@ final class PendingAuthorization: Sendable {
     /// Like ``onAnswer(_:)``, but only when the answer is the fallback.
     func onAnswerInstead(_ action: @escaping @Sendable () -> Void) {
         let hasFallenBack = state.withLock { state in
-            if state.outcome == nil {
-                state.fallbackActions.append(action)
+            switch state {
+            case .waiting(var waiting):
+                waiting.fallbackActions.append(action)
+                state = .waiting(waiting)
+                return false
+            case .answered(let outcome):
+                return outcome == .fellBack
             }
-            return state.outcome == .fellBack
         }
         if hasFallenBack {
             action()
@@ -65,24 +78,23 @@ final class PendingAuthorization: Sendable {
     }
 
     private func finish(with response: AuthorizationResponse, as outcome: Outcome) -> Bool {
-        let finishedState: State? = state.withLock { state in
-            guard state.outcome == nil else {
+        let waiting: Waiting? = state.withLock { state in
+            guard case .waiting(let waiting) = state else {
                 return nil
             }
-            let finishedState = state
-            state = State(outcome: outcome)
-            return finishedState
+            state = .answered(outcome)
+            return waiting
         }
-        guard let finishedState else {
+        guard let waiting else {
             return false
         }
         // The process that asked is waiting, so it comes first.
-        send(response)
-        for action in finishedState.answerActions {
+        waiting.send(response)
+        for action in waiting.answerActions {
             action()
         }
         if outcome == .fellBack {
-            for action in finishedState.fallbackActions {
+            for action in waiting.fallbackActions {
                 action()
             }
         }

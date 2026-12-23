@@ -1,3 +1,4 @@
+import Darwin
 import EndpointSecurity
 import EndpointSecurityCore
 import EndpointSecurityTestSupport
@@ -49,24 +50,37 @@ struct MessageTests {
 
     @Test("a notification says what became of the operation")
     func result() {
-        func notification(_ configure: (inout es_result_t) -> Void) -> Message {
-            FabricatedMessage(ES_EVENT_TYPE_NOTIFY_OPEN).configure { configure(&$0.action.notify) }.message
+        func notification(
+            _ type: es_event_type_t = ES_EVENT_TYPE_NOTIFY_EXEC, _ configure: (inout es_result_t) -> Void
+        ) -> Message {
+            FabricatedMessage(type).configure { configure(&$0.action.notify) }.message
         }
         let allowed = notification { $0.result.auth = ES_AUTH_RESULT_ALLOW }
         #expect(allowed.result == .allowed)
-        #expect(allowed.result?.isDenied == false)
+        #expect(!allowed.isDenied)
         let denied = notification { $0.result.auth = ES_AUTH_RESULT_DENY }
         #expect(denied.result == .denied)
-        #expect(denied.result?.isDenied == true)
-        let flags = notification {
-            $0.result_type = ES_RESULT_TYPE_FLAGS
-            $0.result.flags = 1
-        }
-        #expect(flags.result == .flags(1))
-        #expect(flags.result?.isDenied == false)
-        let noFlags = notification { $0.result_type = ES_RESULT_TYPE_FLAGS }
-        #expect(noFlags.result?.isDenied == true)
-        #expect(FabricatedMessage(ES_EVENT_TYPE_AUTH_OPEN, action: ES_ACTION_TYPE_AUTH).message.result == nil)
+        #expect(denied.isDenied)
+        let request = FabricatedMessage(ES_EVENT_TYPE_AUTH_OPEN, action: ES_ACTION_TYPE_AUTH).message
+        #expect(request.result == nil)
+        #expect(!request.isDenied)
+    }
+
+    @Test("an open is denied when it asks for a flag that is not allowed", arguments: [
+        (asked: FREAD, allowed: UInt32.max, isDenied: false),
+        (asked: FREAD, allowed: UInt32(FREAD), isDenied: false),
+        (asked: FREAD | FWRITE, allowed: UInt32(FREAD), isDenied: true),
+        (asked: FREAD | O_CLOEXEC, allowed: UInt32(FREAD), isDenied: true),
+        (asked: FREAD, allowed: 0, isDenied: true),
+    ])
+    func partlyAllowedOpen(asked: Int32, allowed: UInt32, isDenied: Bool) {
+        let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_OPEN).configure {
+            $0.event.open.fflag = asked
+            $0.action.notify.result_type = ES_RESULT_TYPE_FLAGS
+            $0.action.notify.result.flags = allowed
+        }.message
+        #expect(message.result == .flags(allowed))
+        #expect(message.isDenied == isDenied)
     }
 
     @Test("the memory lives until the last copy of the message is gone")

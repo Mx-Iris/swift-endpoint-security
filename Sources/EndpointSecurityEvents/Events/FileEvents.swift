@@ -1,6 +1,5 @@
 public import Darwin
 internal import EndpointSecurity
-public import System
 
 /// A process opens a file.
 ///
@@ -407,11 +406,13 @@ public struct LookupEvent: EndpointSecurityEvent {
         event.file { $0.pointee.source_dir }
     }
 
-    /// The path relative to ``sourceDirectory``, exactly as the process passed it.
+    /// The path relative to ``sourceDirectory``, as the process passed it. This
+    /// is text because `FilePath` drops a slash at the end, which decides
+    /// whether a symbolic link is followed.
     ///
     /// The corresponding C field is `relative_target`.
-    public var relativeTarget: FilePath {
-        FilePath(event.string { $0.pointee.relative_target })
+    public var relativeTarget: String {
+        event.string { $0.pointee.relative_target }
     }
 }
 

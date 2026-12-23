@@ -53,12 +53,14 @@ public struct ExecEvent: AuthorizableEvent {
 
     /// The value of the first environment variable called `name`.
     public func environmentValue(named name: String) -> String? {
-        let prefix = name + "="
+        // Compares bytes, because a value may begin with a character that
+        // combines with the equals sign.
+        let prefix = Array((name + "=").utf8)
         return event.read { event in
             for index in 0 ..< es_exec_env_count(event) {
-                let variable = String(es_exec_env(event, index))
-                if variable.hasPrefix(prefix) {
-                    return String(variable.dropFirst(prefix.count))
+                let variable = String(es_exec_env(event, index)).utf8
+                if variable.starts(with: prefix) {
+                    return String(Substring(variable.dropFirst(prefix.count)))
                 }
             }
             return nil

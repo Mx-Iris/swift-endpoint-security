@@ -115,8 +115,7 @@ extension Message {
 
     /// What became of the operation, or `nil` for an authorization request.
     ///
-    /// Operations that a client denied are reported as well. Check this before
-    /// treating a notification as something that happened.
+    /// Operations that a client denied are reported as well; see ``isDenied``.
     ///
     /// The corresponding C field is `action.notify`.
     public var result: OperationResult? {
@@ -129,6 +128,28 @@ extension Message {
             .flags(unsafe result.result.flags)
         default:
             unsafe result.result.auth == ES_AUTH_RESULT_DENY ? .denied : .allowed
+        }
+    }
+
+    /// Whether a client denied the operation, so that it did not happen. Always
+    /// `false` for an authorization request.
+    ///
+    /// Operations that were denied are reported like all others. Check this
+    /// before treating a notification as something that happened.
+    public var isDenied: Bool {
+        switch result {
+        case nil, .allowed:
+            false
+        case .denied:
+            true
+        case .flags(let allowedFlags):
+            // Opening a file fails when it asks for any flag that is not
+            // allowed. No other event is answered with flags.
+            if type == .notifyOpen {
+                unsafe UInt32(bitPattern: storage.pointer.pointee.event.open.fflag) & ~allowedFlags != 0
+            } else {
+                allowedFlags == 0
+            }
         }
     }
 
@@ -167,14 +188,10 @@ public enum OperationResult: Hashable, Sendable {
     /// A client denied the operation, so it did not happen.
     case denied
 
-    /// Clients allowed the operation with these flags at most; 0 denies it.
-    /// Opening files is reported this way.
+    /// Clients allowed the operation with these flags at most. Opening files is
+    /// reported this way, and fails when it asks for any other flag; see
+    /// ``Message/isDenied``.
     case flags(UInt32)
-
-    /// Whether a client denied the operation altogether.
-    public var isDenied: Bool {
-        self == .denied || self == .flags(0)
-    }
 }
 
 extension Message: CustomStringConvertible {

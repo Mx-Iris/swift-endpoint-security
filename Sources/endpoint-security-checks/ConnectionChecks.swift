@@ -59,6 +59,23 @@ let connectionChecks: [Check] = [
         try connection.close()
         try expectEqual(arguments(of: message), ["/usr/bin/true", "subscribed"], "arguments after closing")
     },
+    Check(name: "nothing arrives any more once a connection is closed") {
+        let recorder = EventRecorder()
+        let connection = try EndpointSecurityConnection { _, message in recorder.record(message) }
+        try connection.subscribe(to: [.notifyExec])
+        try ChildProcess("/usr/bin/true", "before-closing").wait()
+        try recorder.waitForMessage("the launch before") { isLaunch($0, withArgument: "before-closing") }
+        try connection.close()
+        let count = recorder.messages.count
+
+        // Another connection shows that the system has delivered the launch.
+        let otherRecorder = EventRecorder()
+        let otherConnection = try EndpointSecurityConnection { _, message in otherRecorder.record(message) }
+        try otherConnection.subscribe(to: [.notifyExec])
+        try ChildProcess("/usr/bin/true", "after-closing").wait()
+        try otherRecorder.waitForMessage("the launch after") { isLaunch($0, withArgument: "after-closing") }
+        try expectEqual(recorder.messages.count, count, "messages after closing")
+    },
     Check(name: "subscriptions reports what is subscribed") {
         let connection = try EndpointSecurityConnection { _, _ in }
         try expectEqual(connection.subscriptions(), [], "a new connection")
@@ -189,6 +206,37 @@ let connectionChecks: [Check] = [
         try connection.unmuteAllTargetPaths()
         try expectEqual(connection.mutedPaths(), [], "after unmuting all")
     },
+    Check(name: "a muted prefix is compared character by character, also with a slash at its end") {
+        let directory = "/private/tmp/endpoint-security-checks-prefix-\(getpid())"
+        let sibling = directory + "-sibling"
+        for path in [directory, sibling] {
+            mkdir(path, 0o755)
+            close(open(path + "/file", O_CREAT | O_WRONLY, 0o600))
+        }
+        defer {
+            for path in [directory, sibling] {
+                unlink(path + "/file")
+                rmdir(path)
+            }
+        }
+        let recorder = EventRecorder()
+        let connection = try EndpointSecurityConnection { _, message in recorder.record(message) }
+        try connection.mute("\(directory)/", matching: .targetPrefix)
+        try connection.subscribe(to: [.notifyOpen])
+        close(open(directory + "/file", O_RDONLY))
+        close(open(sibling + "/file", O_RDONLY))
+        try recorder.waitForMessage("the file in the other directory") { isOpen($0, of: sibling + "/file") }
+        try expect(!recorder.messages.contains { isOpen($0, of: directory + "/file") }, "the muted file arrived")
+    },
+    Check(name: "each muted path can be unmuted the way it is listed") {
+        let connection = try EndpointSecurityConnection { _, _ in }
+        try connection.mute("/private/tmp/a-directory/", matching: .targetPrefix)
+        try connection.mute("/private/tmp//a-file", matching: .target, for: [.notifyOpen])
+        for mutedPath in try connection.mutedPaths() {
+            try connection.unmute(mutedPath.path, matching: mutedPath.match)
+        }
+        try expectEqual(connection.mutedPaths(), [], "what is left")
+    },
     Check(name: "inverted target paths deliver only what is selected") {
         let selected = "/private/tmp/endpoint-security-checks-selected-\(getpid())"
         let other = "/private/tmp/endpoint-security-checks-other-\(getpid())"
@@ -205,7 +253,7 @@ let connectionChecks: [Check] = [
         try expectEqual(connection.isMutingInverted(of: .targetPath), false, "before inverting")
         try connection.invertMuting(of: .targetPath)
         try expectEqual(connection.isMutingInverted(of: .targetPath), true, "after inverting")
-        try connection.mute(FilePath(selected), matching: .target)
+        try connection.mute(selected, matching: .target)
         try connection.subscribe(to: [.notifyOpen])
         close(open(other, O_RDONLY))
         close(open(selected, O_RDONLY))

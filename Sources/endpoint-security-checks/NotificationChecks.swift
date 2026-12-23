@@ -36,7 +36,7 @@ let notificationChecks: [Check] = [
         let client = try EndpointSecurityClient()
         let launches = try client.notifications(of: .exec)
         let child = try ChildProcess(
-            "/usr/bin/env", "true", "one", "two words", environment: ["GREETING=hello=world", "PATH=/usr/bin"]
+            "/usr/bin/env", "true", "one", "two words", environment: ["GREETING=hello=world", "ACCENT=\u{301}x", "PATH=/usr/bin"]
         )
         child.wait()
         let message = try await first(in: launches, "the launch") { $0.event.target.executable.path == "/usr/bin/true" }
@@ -44,6 +44,7 @@ let notificationChecks: [Check] = [
         try expectEqual(event.arguments, ["true", "one", "two words"], "arguments")
         try expectEqual(event.environmentValue(named: "GREETING"), "hello=world", "a value with an equals sign")
         try expectEqual(event.environmentValue(named: "GREET"), nil, "a variable that only begins like another")
+        try expectEqual(event.environmentValue(named: "ACCENT"), "\u{301}x", "a value that begins with a combining character")
         try expectEqual(event.workingDirectory?.path.string, currentDirectory(), "working directory")
         try expectEqual(event.requestedPath, "/usr/bin/true", "requested path")
         try expectEqual(message.process.processIdentifier.rawValue, child.identifier, "the process before")

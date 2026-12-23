@@ -4,7 +4,9 @@ internal import os
 /// its receivers, an authorization request to the one authorizer.
 ///
 /// The handler of Endpoint Security calls ``route(_:)`` for every message, so
-/// it only looks up a table and never runs code of the library's clients.
+/// it only looks up a table and runs no code of the library's clients. One rare
+/// exception is known: when an authorizer is replaced while it is being called,
+/// its last reference may go away here, and with it what it captured.
 final class MessageRouter: Sendable {
     typealias Receiver = @Sendable (Message) -> Void
 

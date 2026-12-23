@@ -35,7 +35,7 @@ public struct EventMessage<Event: EndpointSecurityEvent>: Sendable {
     /// operations are reported like all others. Always `false` for an
     /// authorization request.
     public var isDenied: Bool {
-        message.result?.isDenied ?? false
+        message.isDenied
     }
 
     /// When the event happened, as the time since the Unix epoch.

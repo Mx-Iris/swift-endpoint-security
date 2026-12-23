@@ -117,7 +117,7 @@ struct LoginEventFieldTests {
         message.configure {
             body.pointee.success = true
             body.pointee.result_type = es_openssh_login_result_type_t(rawValue: 1)
-            body.pointee.source_address_type = es_address_type_t(rawValue: 1)
+            body.pointee.source_address_type = es_address_type_t(rawValue: 2)
             body.pointee.source_address = message.string("/sourceAddress/4")
             body.pointee.username = message.string("/userName/5")
             body.pointee.has_uid = true
@@ -127,7 +127,7 @@ struct LoginEventFieldTests {
         let event = try #require(OpenSSHLoginEvent(message.message))
         #expect(event.isSuccessful == true)
         #expect(event.result.rawValue == 1)
-        #expect(event.sourceAddressType.rawValue == 1)
+        #expect(event.sourceAddressType.rawValue == 2)
         #expect(event.sourceAddress == "/sourceAddress/4")
         #expect(event.userName == "/userName/5")
         #expect(event.userIdentifier?.rawValue == 77)
@@ -202,10 +202,11 @@ struct LoginEventFieldTests {
             arguments[1] = message.string("arguments-1")
             body.pointee.argc = 2
             body.pointee.argv = arguments
-            let environment = message.allocate(es_string_token_t.self, count: 2)
+            let environment = message.allocate(es_string_token_t.self, count: 3)
             environment[0] = message.string("environment-0")
             environment[1] = message.string("environment-1")
-            body.pointee.env_count = 2
+            environment[2] = message.string("environment-2")
+            body.pointee.env_count = 3
             body.pointee.env = environment
             $0.event.su = body
         }
@@ -218,7 +219,7 @@ struct LoginEventFieldTests {
         #expect(event.targetUserName == "/targetUserName/6")
         #expect(event.shell == "/shell/7")
         #expect(event.arguments == ["arguments-0", "arguments-1"])
-        #expect(event.environment == ["environment-0", "environment-1"])
+        #expect(event.environment == ["environment-0", "environment-1", "environment-2"])
     }
 
     @Test
@@ -233,10 +234,10 @@ struct LoginEventFieldTests {
             rejection.pointee.failure_message = message.string("not allowed")
             body.pointee.reject_info = rejection
             body.pointee.has_from_uid = true
-            body.pointee.from_uid.uid = 77
+            body.pointee.from_uid.uid = 33
             body.pointee.from_username = message.string("/originalUserName/4")
             body.pointee.has_to_uid = true
-            body.pointee.to_uid.uid = 77
+            body.pointee.to_uid.uid = 55
             body.pointee.to_username = message.string("/targetUserName/6")
             body.pointee.command = message.string("/command/7")
             $0.event.sudo = body
@@ -246,9 +247,9 @@ struct LoginEventFieldTests {
         #expect(event.rejection?.pluginName == "sudoers")
         #expect(event.rejection?.pluginType == .policy)
         #expect(event.rejection?.message == "not allowed")
-        #expect(event.originalUserIdentifier?.rawValue == 77)
+        #expect(event.originalUserIdentifier?.rawValue == 33)
         #expect(event.originalUserName == "/originalUserName/4")
-        #expect(event.targetUserIdentifier?.rawValue == 77)
+        #expect(event.targetUserIdentifier?.rawValue == 55)
         #expect(event.targetUserName == "/targetUserName/6")
         #expect(event.command == "/command/7")
     }

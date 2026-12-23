@@ -54,6 +54,22 @@ struct PendingAuthorizationTests {
         #expect(recorder.actionCount.withLock { $0 } == 2)
     }
 
+    @Test("whoever answers is let go of with the answer, even when the request itself is kept", arguments: [true, false])
+    func releasesSender(fallsBack: Bool) {
+        final class Owner: Sendable {}
+        weak var releasedOwner: Owner?
+        let pending: PendingAuthorization
+        do {
+            let owner = Owner()
+            releasedOwner = owner
+            pending = PendingAuthorization { _ in withExtendedLifetime(owner) {} }
+        }
+        #expect(releasedOwner != nil)
+        #expect(fallsBack ? pending.answerInstead(allow) : pending.answer(allow))
+        #expect(releasedOwner == nil)
+        withExtendedLifetime(pending) {}
+    }
+
     @Test("only the fallback runs the actions meant for it", arguments: [true, false])
     func fallbackActions(fallsBack: Bool) {
         let recorder = Recorder()

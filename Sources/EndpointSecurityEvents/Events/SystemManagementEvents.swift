@@ -179,7 +179,7 @@ public struct BackgroundTaskManagementLaunchItemAddEvent: EndpointSecurityEvent 
     ///
     /// The corresponding C field is `item`.
     public var item: LaunchItem {
-        LaunchItem(event.read { $0.pointee.item.pointee })
+        event.read { LaunchItem($0.pointee.item.pointee) }
     }
 
     /// The program of the item. A relative path is relative to the app.
@@ -243,7 +243,7 @@ public struct BackgroundTaskManagementLaunchItemRemoveEvent: EndpointSecurityEve
     ///
     /// The corresponding C field is `item`.
     public var item: LaunchItem {
-        LaunchItem(event.read { $0.pointee.item.pointee })
+        event.read { LaunchItem($0.pointee.item.pointee) }
     }
 }
 
@@ -289,7 +289,7 @@ public struct ProfileAddEvent: EndpointSecurityEvent {
     ///
     /// The corresponding C field is `profile`.
     public var profile: ConfigurationProfile {
-        ConfigurationProfile(event.read { $0.pointee.profile.pointee })
+        event.read { ConfigurationProfile($0.pointee.profile.pointee) }
     }
 }
 
@@ -328,7 +328,7 @@ public struct ProfileRemoveEvent: EndpointSecurityEvent {
     ///
     /// The corresponding C field is `profile`.
     public var profile: ConfigurationProfile {
-        ConfigurationProfile(event.read { $0.pointee.profile.pointee })
+        event.read { ConfigurationProfile($0.pointee.profile.pointee) }
     }
 }
 

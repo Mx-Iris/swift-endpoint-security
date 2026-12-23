@@ -202,9 +202,15 @@ extension EndpointSecurityConnection {
         ) {
             throw error
         }
-        guard try Set(subscriptions()).isSuperset(of: types) else {
-            try removeSubscriptions(Set(types).subtracting(earlierTypes))
-            throw EndpointSecurityError(code: .unsupportedEventType, functionName: "es_subscribe")
+        do throws(EndpointSecurityError) {
+            guard try Set(subscriptions()).isSuperset(of: types) else {
+                throw EndpointSecurityError(code: .unsupportedEventType, functionName: "es_subscribe")
+            }
+        } catch {
+            // Take back what may have been added. The caller learns why this
+            // failed, which says more than a failure to clean up.
+            try? removeSubscriptions(Set(types).subtracting(earlierTypes))
+            throw error
         }
     }
 

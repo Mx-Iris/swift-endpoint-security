@@ -50,7 +50,7 @@ public struct OpenDirectoryGroupAddEvent: EndpointSecurityEvent {
     ///
     /// The corresponding C field is `member`.
     public var member: DirectoryMember {
-        DirectoryMember(event.read { $0.pointee.member.pointee })
+        event.read { DirectoryMember($0.pointee.member.pointee) }
     }
 
     /// The directory node that is changed, such as `/Local/Default`.
@@ -117,7 +117,7 @@ public struct OpenDirectoryGroupRemoveEvent: EndpointSecurityEvent {
     ///
     /// The corresponding C field is `member`.
     public var member: DirectoryMember {
-        DirectoryMember(event.read { $0.pointee.member.pointee })
+        event.read { DirectoryMember($0.pointee.member.pointee) }
     }
 
     /// The directory node that is changed, such as `/Local/Default`.

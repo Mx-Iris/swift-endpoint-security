@@ -48,7 +48,7 @@ public final class EndpointSecurityClient: Sendable {
 
         /// How long before the system's deadline the client answers a request
         /// itself when the handler has not decided. It never waits for less
-        /// than half of the time the system allows.
+        /// than half of the time that is left when the request arrives.
         ///
         /// Missing the deadline is worse than a premature fallback: the system
         /// kills the client.
@@ -290,6 +290,11 @@ extension EndpointSecurityClient {
     /// to kinds that are rare or that matter: opening files happens thousands
     /// of times a second.
     ///
+    /// The system asks about launches of the same program one after the other.
+    /// Holding one back holds back all later ones, so a handler for
+    /// ``EventKind/exec`` must not wait for a program that may be the one it
+    /// decides about, such as a shell.
+    ///
     /// The client keeps `decide` until ``stopAuthorizing(_:)``. When `decide`
     /// refers to the client strongly, the client stays alive until then.
     ///
@@ -299,7 +304,7 @@ extension EndpointSecurityClient {
     ///     ``Configuration/answerMargin``. The task that runs `decide` is then
     ///     cancelled and its result ignored.
     ///   - decide: Returns the decision. Runs in a task of its own for each
-    ///     request, so requests do not wait for each other.
+    ///     request.
     /// - Throws: ``EndpointSecurityError``, with
     ///   ``EndpointSecurityError/Code/alreadyAuthorizing`` when the client
     ///   already decides about this kind.
@@ -334,7 +339,12 @@ extension EndpointSecurityClient {
                     try connection.subscribe(to: [type])
                 }
             } catch {
-                unusedAuthorizers += [router.setAuthorizer({ _ in }, for: type)].compactMap(\.self)
+                // Requests can still arrive: ones that were queued when an
+                // earlier authorization stopped, or new ones when the
+                // subscription could not be taken back.
+                unusedAuthorizers += [
+                    router.setAuthorizer(fallbackAuthorizer(answering: fallback.response), for: type),
+                ].compactMap(\.self)
                 throw error
             }
             fallbacks[type] = fallback.response
@@ -360,11 +370,17 @@ extension EndpointSecurityClient {
             try withConnection { connection throws(EndpointSecurityError) in
                 try connection.unsubscribe(from: [type])
             }
-            let authorizer = router.setAuthorizer({ [weak self] message in
-                self?.respond(to: message, with: fallback)
-            }, for: type)
+            let authorizer = router.setAuthorizer(fallbackAuthorizer(answering: fallback), for: type)
             unusedAuthorizers += [authorizer].compactMap(\.self)
             fallbacks[type] = nil
+        }
+    }
+
+    /// Answers requests that no handler gets to see, without keeping anything
+    /// alive.
+    private func fallbackAuthorizer(answering response: AuthorizationResponse) -> MessageRouter.Receiver {
+        { [weak self] message in
+            self?.respond(to: message, with: response)
         }
     }
 
@@ -381,8 +397,10 @@ extension EndpointSecurityClient {
             pending.answer(fallback.response)
             return
         }
+        // Not the time of the event: a request can arrive much later than that,
+        // because the system asks about launches of one program one by one.
         let fallbackTime = PendingAuthorization.fallbackTime(
-            receivedAt: message.machTime, deadline: deadline, margin: answerMargin
+            receivedAt: .now, deadline: deadline, margin: answerMargin
         )
         let timeout = scheduler.schedule(at: fallbackTime) {
             pending.answerInstead(fallback.response)

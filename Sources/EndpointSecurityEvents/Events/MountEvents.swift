@@ -17,7 +17,7 @@ public struct MountEvent: AuthorizableEvent {
     ///
     /// The corresponding C field is `statfs`.
     public var fileSystem: MountedFileSystem {
-        MountedFileSystem(event.read { $0.pointee.statfs.pointee })
+        event.read { MountedFileSystem($0.pointee.statfs.pointee) }
     }
 
     /// Where the file system is stored. Available
@@ -49,7 +49,7 @@ public struct UnmountEvent: EndpointSecurityEvent {
     ///
     /// The corresponding C field is `statfs`.
     public var fileSystem: MountedFileSystem {
-        MountedFileSystem(event.read { $0.pointee.statfs.pointee })
+        event.read { MountedFileSystem($0.pointee.statfs.pointee) }
     }
 }
 
@@ -70,7 +70,7 @@ public struct RemountEvent: AuthorizableEvent {
     ///
     /// The corresponding C field is `statfs`.
     public var fileSystem: MountedFileSystem {
-        MountedFileSystem(event.read { $0.pointee.statfs.pointee })
+        event.read { MountedFileSystem($0.pointee.statfs.pointee) }
     }
 
     /// The new flags, made of the `MNT_` constants. Available

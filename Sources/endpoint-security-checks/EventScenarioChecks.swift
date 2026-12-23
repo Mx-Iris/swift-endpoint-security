@@ -73,7 +73,7 @@ let eventScenarioChecks: [Check] = [
         events.expect("utimes") { if case .utimes(let event) = $0 { isAt(event.target, "file") && event.accessTime == .seconds(1000) && event.modificationTime == .seconds(2000) } else { false } }
         events.expect("stat") { if case .stat(let event) = $0 { isAt(event.target, "file") } else { false } }
         events.expect("access") { if case .access(let event) = $0 { isAt(event.target, "file") && event.mode & R_OK != 0 } else { false } }
-        events.expect("lookup") { if case .lookup(let event) = $0 { event.relativeTarget.string.hasSuffix("file") } else { false } }
+        events.expect("lookup") { if case .lookup(let event) = $0 { event.relativeTarget.hasSuffix("file") } else { false } }
         events.expect("link") { if case .link(let event) = $0 { isAt(event.source, "file") && event.targetDirectory.path.string == directory.path && event.targetName == "hard-link" } else { false } }
         events.expect("clone") { if case .clone(let event) = $0 { isAt(event.source, "file") && event.targetName == "clone" } else { false } }
         events.expect("readlink") { if case .readlink(let event) = $0 { isAt(event.source, "symbolic-link") } else { false } }

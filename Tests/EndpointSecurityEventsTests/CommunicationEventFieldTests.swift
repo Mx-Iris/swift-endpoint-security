@@ -93,5 +93,48 @@ struct CommunicationEventFieldTests {
         }
         #expect(label == "com.example.job")
     }
+
+    @Test
+    func bootstrapLookUpOfJobWithRequirement() throws {
+        let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_LOOK_UP)
+        let body = message.allocate(es_event_bootstrap_look_up_t.self)
+        let requirement = message.allocate(es_lightweight_code_requirement_t.self)
+        message.configure {
+            body.pointee.target_type = ES_BOOTSTRAP_TARGET_TYPE_JOB
+            body.pointee.target.job.job_label = message.string("com.example.job")
+            // The team stays without data: the requirement does not mention one.
+            requirement.pointee.signing_id = message.string("com.example.program")
+            body.pointee.target.job.lwcr = requirement
+            $0.event.bootstrap_look_up = body
+        }
+        let event = try #require(BootstrapLookUpEvent(message.message))
+        guard case .job(_, let teamIdentifier, let signingIdentifier) = event.target else {
+            Issue.record("The target is \(event.target).")
+            return
+        }
+        #expect(teamIdentifier == nil)
+        #expect(signingIdentifier == "com.example.program")
+    }
+
+    @Test
+    func bootstrapLookUpOfProcess() throws {
+        let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_LOOK_UP)
+        let body = message.allocate(es_event_bootstrap_look_up_t.self)
+        message.configure {
+            body.pointee.target_type = ES_BOOTSTRAP_TARGET_TYPE_PROCESS
+            body.pointee.target.process.target = message.process(identifier: 31, executablePath: "/target/1")
+            body.pointee.target.process.target_token = FabricatedMessage.auditToken(processIdentifier: 32)
+            body.pointee.target.process.job_label = message.string("com.example.running")
+            $0.event.bootstrap_look_up = body
+        }
+        let event = try #require(BootstrapLookUpEvent(message.message))
+        guard case .process(let process, let auditToken, let jobLabel) = event.target else {
+            Issue.record("The target is \(event.target).")
+            return
+        }
+        #expect(process?.processIdentifier == 31)
+        #expect(auditToken.processIdentifier == 32)
+        #expect(jobLabel == "com.example.running")
+    }
     #endif
 }

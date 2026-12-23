@@ -164,11 +164,12 @@ struct FileEventFieldTests {
         let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_LOOKUP)
         message.configure {
             $0.event.lookup.source_dir = message.file(path: "/sourceDirectory/1")
-            $0.event.lookup.relative_target = message.string("/relativeTarget/2")
+            $0.event.lookup.relative_target = message.string("link//./name/")
         }
         let event = try #require(LookupEvent(message.message))
         #expect(event.sourceDirectory.path == "/sourceDirectory/1")
-        #expect(event.relativeTarget == "/relativeTarget/2")
+        // A trailing slash follows a symbolic link, so it has to stay.
+        #expect(event.relativeTarget == "link//./name/")
     }
 
     @Test
