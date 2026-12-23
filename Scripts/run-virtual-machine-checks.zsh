@@ -7,7 +7,11 @@
 #                              unless it is running already.
 #   --only <text>              Run only the checks whose name contains the text.
 #   --scratch-path <path>      Where SwiftPM builds.
-#   --build-there              Also build the committed package with the Xcode of the virtual machine.
+#   --test-there               Also build the committed package with the Xcode of the virtual machine
+#                              and run its unit tests there.
+#
+# Nothing is ever run on this Mac; it only builds. The checks of what is new in macOS 27 run when the
+# virtual machine has it.
 #
 # The virtual machine needs System Integrity Protection turned off, because the program is signed ad
 # hoc although it carries a restricted entitlement; key-based ssh; sudo without a password; and Full
@@ -18,14 +22,14 @@
 set -u
 packageDirectory=${0:A:h:h}
 host=${1:?usage: run-virtual-machine-checks.zsh <user@host> [options]}; shift
-machine= only= buildThere=false
+machine= only= testThere=false
 scratchPath=$packageDirectory/.build
 while (( $# )); do
     case $1 in
         --virtual-machine) machine=$2; shift 2 ;;
         --only) only=$2; shift 2 ;;
         --scratch-path) scratchPath=$2; shift 2 ;;
-        --build-there) buildThere=true; shift ;;
+        --test-there) testThere=true; shift ;;
         *) print -u2 "unknown option: $1"; exit 64 ;;
     esac
 done
@@ -85,16 +89,18 @@ runChecks() { # <bundle> <requirement> [sudo]
 runChecks Unentitled unentitled 'sudo -n'
 runChecks Entitled ordinaryUser
 runChecks Entitled root 'sudo -n'
+systemVersion=$(ssh $connection $host 'sw_vers -productVersion')
+if (( ${systemVersion%%.*} >= 27 )); then runChecks Entitled descendants; fi
 
-if $buildThere; then
+if $testThere; then
     git -C $packageDirectory archive --format=tar HEAD |
         ssh $connection $host 'mkdir endpoint-security-checks-run/package && tar -x -C endpoint-security-checks-run/package'
     ssh $connection $host '
         cd endpoint-security-checks-run/package || exit 1
         xcrun swift --version 2> /dev/null | head -1
-        swift build --build-tests > ../build.log 2>&1
+        swift test > ../build.log 2>&1
         code=$?
-        grep -E "error:|Build complete" ../build.log | tail -8
+        grep -E "error:|recorded an issue|Test run with" ../build.log | tail -8
         exit $code' || checkCode=1
 fi
 exit $checkCode

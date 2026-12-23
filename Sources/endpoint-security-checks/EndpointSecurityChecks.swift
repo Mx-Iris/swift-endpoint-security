@@ -5,8 +5,7 @@ import Darwin
 ///     endpoint-security-checks <root|ordinaryUser|unentitled|descendants> [<part of a name>]
 ///
 /// Authorization stops other processes until this program answers, so the
-/// program refuses to run outside a virtual machine. The exception are the
-/// checks of `descendants`, whose clients only see this program's children.
+/// program refuses to run outside a virtual machine.
 @main
 struct EndpointSecurityChecks {
     static let checks = connectionChecks + notificationChecks + authorizationChecks
@@ -19,7 +18,7 @@ struct EndpointSecurityChecks {
             print("usage: endpoint-security-checks <root|ordinaryUser|unentitled|descendants> [<part of a name>]")
             exit(2)
         }
-        guard requirement == .descendants || isInVirtualMachine else {
+        guard isInVirtualMachine else {
             print("refusing to run outside a virtual machine")
             exit(2)
         }

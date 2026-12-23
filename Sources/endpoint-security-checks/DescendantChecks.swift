@@ -5,8 +5,7 @@ import System
 import XPC
 
 /// Checks of what is new in macOS 27, with clients that only see this program
-/// and the processes it starts. They need neither root nor a virtual machine:
-/// no other process can be delayed or stopped by them.
+/// and the processes it starts, which do not need root.
 let descendantChecks: [Check] = [
     Check(name: "a descendants client sees its own children and nobody else", requirement: .descendants) {
         guard #available(macOS 27.0, *) else { throw CheckFailure("needs macOS 27") }
