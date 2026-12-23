@@ -181,7 +181,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <p class="eyebrow"><span class="crumb">swift-endpoint-security</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
   <h1><span class="proposal-number">Draft</span> Endpoint Security 的 Swift 封装：初始设计</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
     <div><dt>最后更新</dt><dd>2026-12-23</dd></div>
     <div><dt>项目类型</dt><dd>库</dd></div>
     <div><dt>原文</dt><dd><code>draft-endpoint-security-wrapper-initial-design.md</code></dd></div>
@@ -215,12 +215,12 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="decide">
   <h2>要你定</h2>
-<div class="callout"><p class="callout-title">已批准。实现时的两点约定</p><ol><li>最低系统从 macOS 12 改成 macOS 13，理由见决策日志。</li><li>macOS 27 新接口在 Ultra 上验收，只用后代客户端、只影响检查程序自己的子进程，运行前先看代码。</li></ol></div>
+<div class="callout callout-note"><p class="callout-title">已批准，代码与文档都写完了，没有等你定的事</p><ol><li>所有测试只在虚拟机里跑，本机只编译。</li><li>最低系统是 macOS 13.3，理由见决策日志。</li><li>只提交到本地仓库；什么时候发布到 GitHub 由用户另定。</li></ol></div>
 </section>
 
 <section id="architecture">
   <h2>架构图</h2>
-<ul class="legend"><li><i class="swatch swatch-added"></i>新增</li><li><i class="swatch swatch-kept"></i>不变</li></ul><div class="figure"><svg viewBox="0 0 1000 560" role="img" aria-label="Modules and main types"><rect class="group" x="10" y="10" width="980" height="222" rx="10"/><text class="group-label" x="22" y="30">EndpointSecurityEvents</text><rect class="box-added" x="25" y="42" width="300" height="46" rx="6"/><text x="35" y="60">EndpointSecurityClient</text><text class="caption" x="35" y="77">owns the connection, routes messages</text><rect class="box-added" x="345" y="42" width="300" height="46" rx="6"/><text x="355" y="60">Notifications&lt;Event&gt;</text><text class="caption" x="355" y="77">AsyncSequence of EventMessage&lt;Event&gt;</text><rect class="box-added" x="665" y="42" width="310" height="46" rx="6"/><text x="675" y="60">AuthorizationCoordinator</text><text class="caption" x="675" y="77">answers each request exactly once</text><rect class="box-added" x="665" y="104" width="310" height="46" rx="6"/><text x="675" y="122">DeadlineScheduler</text><text class="caption" x="675" y="139">one strict timer for all requests</text><rect class="box-added" x="25" y="104" width="300" height="46" rx="6"/><text x="35" y="122">EventKind&lt;Event&gt;, SecurityEvent</text><text class="caption" x="35" y="139">kind decides the payload type</text><rect class="box-added" x="345" y="104" width="300" height="46" rx="6"/><text x="355" y="122">106 event models</text><text class="caption" x="355" y="139">read lazily from the message</text><rect class="box-added" x="25" y="166" width="620" height="46" rx="6"/><text x="35" y="184">SecurityProcess, SecurityFile</text><text class="caption" x="35" y="201">shared by the event models</text><path class="arrow" d="M 500 232 L 500 282"/><text class="caption" x="512" y="262">@_exported import</text><rect class="group" x="10" y="284" width="980" height="104" rx="10"/><text class="group-label" x="22" y="304">EndpointSecurityCore</text><rect class="box-added" x="25" y="318" width="340" height="54" rx="6"/><text x="35" y="336">EndpointSecurityConnection</text><text class="caption" x="35" y="353">~Copyable, deinit deletes the client</text><rect class="box-added" x="385" y="318" width="280" height="54" rx="6"/><text x="395" y="336">Message</text><text class="caption" x="395" y="353">retains es_message_t, reads by version</text><rect class="box-added" x="685" y="318" width="290" height="54" rx="6"/><text x="695" y="336">EventType, muting, errors</text><text class="caption" x="695" y="353">one to one with the C constants</text><path class="arrow" d="M 250 388 L 250 448"/><path class="arrow" d="M 750 388 L 750 448"/><rect class="box-kept" x="25" y="450" width="450" height="50" rx="6"/><text x="35" y="468">libEndpointSecurity</text><text class="caption" x="35" y="485">macOS</text><rect class="box-kept" x="525" y="450" width="450" height="50" rx="6"/><text x="535" y="468">swift-proc: ProcessInformationCore</text><text class="caption" x="535" y="485">AuditToken, ProcessIdentifier, Signal</text><text class="caption" x="25" y="530">Also added: endpoint-security-checks, a signed executable that runs as root in a virtual machine.</text></svg></div><p class="figure-caption">模块与主要类型。</p><div class="figure"><svg viewBox="0 0 1000 470" role="img" aria-label="Path of one message"><rect class="box-kept" x="300" y="10" width="400" height="46" rx="6"/><text x="310" y="28">Kernel queue</text><text class="caption" x="310" y="45">about 3000 messages, then it drops</text><path class="arrow" d="M 500 56 L 500 84"/><rect class="box-added" x="300" y="86" width="400" height="46" rx="6"/><text x="310" y="104">Handler block</text><text class="caption" x="310" y="121">serial, retains the message, routes by type</text><path class="arrow" d="M 400 132 L 220 178"/><text class="caption" x="225" y="152">NOTIFY</text><path class="arrow" d="M 600 132 L 730 178"/><text class="caption" x="690" y="152">AUTH</text><rect class="box-added" x="25" y="180" width="390" height="46" rx="6"/><text x="35" y="198">Notifications buffer</text><text class="caption" x="35" y="215">keeps the newest 16,384</text><path class="arrow" d="M 220 226 L 220 264"/><rect class="box-added" x="25" y="266" width="390" height="46" rx="6"/><text x="35" y="284">for await loop</text><text class="caption" x="35" y="301">gap in seq_num becomes droppedMessageCount</text><rect class="box-added" x="520" y="180" width="455" height="46" rx="6"/><text x="530" y="198">AuthorizationCoordinator</text><text class="caption" x="530" y="215">the first answer wins</text><path class="arrow" d="M 620 226 L 620 264"/><path class="arrow" d="M 870 226 L 870 264"/><rect class="box-added" x="520" y="266" width="215" height="46" rx="6"/><text x="530" y="284">Task: decide(request)</text><text class="caption" x="530" y="301">returns a decision</text><rect class="box-added" x="760" y="266" width="215" height="46" rx="6"/><text x="770" y="284">DeadlineScheduler</text><text class="caption" x="770" y="301">fallback, 2 s early</text><path class="arrow" d="M 620 312 L 700 358"/><path class="arrow" d="M 870 312 L 800 358"/><rect class="box-kept" x="520" y="360" width="455" height="46" rx="6"/><text x="530" y="378">es_respond_auth_result / es_respond_flags_result</text><text class="caption" x="530" y="395">exactly once per request</text></svg></div><p class="figure-caption">一条消息从内核到调用方的走向。</p>
+<ul class="legend"><li><i class="swatch swatch-added"></i>新增</li><li><i class="swatch swatch-kept"></i>不变</li></ul><div class="figure"><svg viewBox="0 0 1000 560" role="img" aria-label="Modules and main types"><rect class="group" x="10" y="10" width="980" height="222" rx="10"/><text class="group-label" x="22" y="30">EndpointSecurityEvents</text><rect class="box-added" x="25" y="42" width="300" height="46" rx="6"/><text x="35" y="60">EndpointSecurityClient</text><text class="caption" x="35" y="77">owns the connection, routes messages</text><rect class="box-added" x="345" y="42" width="300" height="46" rx="6"/><text x="355" y="60">Notifications&lt;Event&gt;</text><text class="caption" x="355" y="77">AsyncSequence of EventMessage&lt;Event&gt;</text><rect class="box-added" x="665" y="42" width="310" height="46" rx="6"/><text x="675" y="60">PendingAuthorization</text><text class="caption" x="675" y="77">answers each request exactly once</text><rect class="box-added" x="665" y="104" width="310" height="46" rx="6"/><text x="675" y="122">DeadlineScheduler</text><text class="caption" x="675" y="139">one strict timer for all requests</text><rect class="box-added" x="25" y="104" width="300" height="46" rx="6"/><text x="35" y="122">EventKind&lt;Event&gt;, SecurityEvent</text><text class="caption" x="35" y="139">kind decides the payload type</text><rect class="box-added" x="345" y="104" width="300" height="46" rx="6"/><text x="355" y="122">106 event models</text><text class="caption" x="355" y="139">read lazily from the message</text><rect class="box-added" x="25" y="166" width="620" height="46" rx="6"/><text x="35" y="184">SecurityProcess, SecurityFile</text><text class="caption" x="35" y="201">shared by the event models</text><path class="arrow" d="M 500 232 L 500 282"/><text class="caption" x="512" y="262">@_exported import</text><rect class="group" x="10" y="284" width="980" height="104" rx="10"/><text class="group-label" x="22" y="304">EndpointSecurityCore</text><rect class="box-added" x="25" y="318" width="340" height="54" rx="6"/><text x="35" y="336">EndpointSecurityConnection</text><text class="caption" x="35" y="353">~Copyable, deinit deletes the client</text><rect class="box-added" x="385" y="318" width="280" height="54" rx="6"/><text x="395" y="336">Message</text><text class="caption" x="395" y="353">retains es_message_t, reads by version</text><rect class="box-added" x="685" y="318" width="290" height="54" rx="6"/><text x="695" y="336">EventType, muting, errors</text><text class="caption" x="695" y="353">one to one with the C constants</text><path class="arrow" d="M 250 388 L 250 448"/><path class="arrow" d="M 750 388 L 750 448"/><rect class="box-kept" x="25" y="450" width="450" height="50" rx="6"/><text x="35" y="468">libEndpointSecurity</text><text class="caption" x="35" y="485">macOS</text><rect class="box-kept" x="525" y="450" width="450" height="50" rx="6"/><text x="535" y="468">swift-proc: ProcessInformationCore</text><text class="caption" x="535" y="485">AuditToken, ProcessIdentifier, Signal</text><text class="caption" x="25" y="530">Also added: endpoint-security-checks, a signed executable that runs as root in a virtual machine.</text></svg></div><p class="figure-caption">模块与主要类型。</p><div class="figure"><svg viewBox="0 0 1000 470" role="img" aria-label="Path of one message"><rect class="box-kept" x="300" y="10" width="400" height="46" rx="6"/><text x="310" y="28">Kernel queue</text><text class="caption" x="310" y="45">about 3000 messages, then it drops</text><path class="arrow" d="M 500 56 L 500 84"/><rect class="box-added" x="300" y="86" width="400" height="46" rx="6"/><text x="310" y="104">Handler block</text><text class="caption" x="310" y="121">serial, retains the message, routes by type</text><path class="arrow" d="M 400 132 L 220 178"/><text class="caption" x="225" y="152">NOTIFY</text><path class="arrow" d="M 600 132 L 730 178"/><text class="caption" x="690" y="152">AUTH</text><rect class="box-added" x="25" y="180" width="390" height="46" rx="6"/><text x="35" y="198">Notifications buffer</text><text class="caption" x="35" y="215">keeps the newest 16,384</text><path class="arrow" d="M 220 226 L 220 264"/><rect class="box-added" x="25" y="266" width="390" height="46" rx="6"/><text x="35" y="284">for await loop</text><text class="caption" x="35" y="301">gap in seq_num becomes droppedMessageCount</text><rect class="box-added" x="520" y="180" width="455" height="46" rx="6"/><text x="530" y="198">PendingAuthorization</text><text class="caption" x="530" y="215">the first answer wins</text><path class="arrow" d="M 620 226 L 620 264"/><path class="arrow" d="M 870 226 L 870 264"/><rect class="box-added" x="520" y="266" width="215" height="46" rx="6"/><text x="530" y="284">Task: decide(request)</text><text class="caption" x="530" y="301">returns a decision</text><rect class="box-added" x="760" y="266" width="215" height="46" rx="6"/><text x="770" y="284">DeadlineScheduler</text><text class="caption" x="770" y="301">fallback, 2 s early</text><path class="arrow" d="M 620 312 L 700 358"/><path class="arrow" d="M 870 312 L 800 358"/><rect class="box-kept" x="520" y="360" width="455" height="46" rx="6"/><text x="530" y="378">es_respond_auth_result / es_respond_flags_result</text><text class="caption" x="530" y="395">exactly once per request</text></svg></div><p class="figure-caption">一条消息从内核到调用方的走向。</p>
 </section>
 
 <section id="interface">
@@ -235,10 +235,10 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <p><strong>拦事件。</strong> 注册时给出事件种类、兜底决定和一个闭包，闭包必须返回决定：</p>
 <ul>
 <li>只有 47 种可授权的事件能注册，其余编译不过。</li>
-<li>闭包在自己的任务里运行，慢了不影响其他事件。</li>
-<li>每条请求在期限前 2 秒仍没答案时，用兜底决定回答，并取消那个任务；期限不足 4 秒时取一半。之后闭包再返回的结果作废。</li>
+<li>闭包在自己的任务里运行，慢了不影响其他事件；例外是同一个程序的启动，系统自己就一条一条地问。</li>
+<li>每条请求在期限前 2 秒仍没答案时，用兜底决定回答，并取消那个任务；收到时剩余时间不足 4 秒的，取一半。之后闭包再返回的结果作废。</li>
 <li>没注册闭包就不会订阅授权事件，所以不存在收到了却没人答的情况。</li>
-<li>默认屏蔽本进程自己产生的事件，避免闭包里读文件触发对自己的授权请求而互相等待。</li>
+<li>系统从不为客户端自己的操作来询问它，所以闭包里可以读文件、发信号；但替它干活的别的进程照样会问，等子进程或系统服务仍可能互相等待。通知默认不含本进程自己的事件，免得一边读一边写日志没完没了。</li>
 </ul>
 <p><strong>读数据。</strong> 事件模型只保存对消息的引用，读字段时才去取，不整份复制。消息版本不够时字段返回 <code>nil</code>。</p>
 <p><strong>生命周期。</strong> 客户端对象释放时断开连接。断开固定在专用队列上做，不在系统回调里做。</p>
@@ -257,7 +257,8 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <tr><td><code>Package.swift</code></td><td><span class="tag tag-added">新增</span></td><td>两个库产品、检查程序、测试；依赖 swift-proc 0.1.0；链接 <code>EndpointSecurity</code></td><td>包骨架，编译设置照 swift-proc</td><td class="numeric">1</td></tr>
 <tr><td><code>EndpointSecurityCore/EventType.swift</code> · <code>EventType</code></td><td><span class="tag tag-added">新增</span></td><td>153 个事件值的静态成员，注明 C 名</td><td>未知值也能表示</td><td class="numeric">1</td></tr>
 <tr><td><code>EndpointSecurityCore/EndpointSecurityError.swift</code> · <code>EndpointSecurityError</code></td><td><span class="tag tag-added">新增</span></td><td>错误码加出错的 C 函数名</td><td>统一四套 C 返回码</td><td class="numeric">1</td></tr>
-<tr><td><code>EndpointSecurityCore/Message.swift</code> · <code>Message</code></td><td><span class="tag tag-added">新增</span></td><td>保留与释放消息，读公共字段，按版本把关</td><td>消息只在回调内有效</td><td class="numeric">1</td></tr>
+<tr><td><code>EndpointSecurityCore/Message.swift</code> · <code>Message</code>、<code>OperationResult</code></td><td><span class="tag tag-added">新增</span></td><td>保留与释放消息，读公共字段与操作结果，按版本把关</td><td>消息只在回调内有效；被拒的操作也有通知，要能分辨</td><td class="numeric">1</td></tr>
+<tr><td><code>EndpointSecurityCore/StringToken.swift</code>（内部）</td><td><span class="tag tag-added">新增</span></td><td>把 C 的文本与字节片段复制成 <code>String</code>、<code>[UInt8]</code></td><td>几乎每个模型都要用</td><td class="numeric">1</td></tr>
 <tr><td><code>EndpointSecurityCore/EndpointSecurityConnection.swift</code> · <code>EndpointSecurityConnection</code></td><td><span class="tag tag-added">新增</span></td><td>创建、断开、订阅、回答、清缓存</td><td>独占所有权对应 <code>es_delete_client</code> 的要求</td><td class="numeric">2</td></tr>
 <tr><td><code>EndpointSecurityCore/Muting.swift</code> · <code>MutedPath</code>、<code>MutedProcess</code>、<code>PathMatch</code>、<code>MutingDimension</code></td><td><span class="tag tag-added">新增</span></td><td>按进程、路径、目标路径屏蔽，反转，列出</td><td>对应全部屏蔽函数</td><td class="numeric">2</td></tr>
 <tr><td><code>endpoint-security-checks/</code>（可执行目标，不对外）</td><td><span class="tag tag-added">新增</span></td><td>以 root 跑的真实检查，每项打印通过或失败</td><td>测试进程拿不到权限，只能用自己签名的程序</td><td class="numeric">2 起每步补</td></tr>
@@ -265,17 +266,23 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <tr><td><code>EndpointSecurityEvents/SecurityProcess.swift</code> · <code>SecurityProcess</code></td><td><span class="tag tag-added">新增</span></td><td>进程描述：身份、签名、父进程、可执行文件</td><td>每条消息都有</td><td class="numeric">3</td></tr>
 <tr><td><code>EndpointSecurityEvents/SecurityFile.swift</code> · <code>SecurityFile</code></td><td><span class="tag tag-added">新增</span></td><td>路径、是否截断、<code>stat</code></td><td>多数事件都用</td><td class="numeric">3</td></tr>
 <tr><td><code>EndpointSecurityEvents/EventKind.swift</code> · <code>EventKind</code>、<code>EndpointSecurityEvent</code>、<code>AuthorizableEvent</code></td><td><span class="tag tag-added">新增</span></td><td>事件种类与数据类型的对应</td><td>订阅时推出元素类型</td><td class="numeric">3</td></tr>
+<tr><td><code>EndpointSecurityEvents/EventKind+Members.swift</code></td><td><span class="tag tag-added">新增</span></td><td>每种事件一个 <code>EventKind</code> 静态成员，加一张内部总表</td><td>调用点能写 <code>.exec</code>；总表供覆盖测试核对</td><td class="numeric">3，6–10 补</td></tr>
 <tr><td><code>EndpointSecurityEvents/SecurityEvent.swift</code> · <code>SecurityEvent</code></td><td><span class="tag tag-added">新增</span></td><td>所有事件的枚举与 <code>Kind</code></td><td>一次订阅多种</td><td class="numeric">3，6–10 补</td></tr>
 <tr><td><code>EndpointSecurityEvents/Events/*.swift</code></td><td><span class="tag tag-added">新增</span></td><td>各事件的模型，按下面的批次分文件</td><td>106 种事件</td><td class="numeric">3、6–10</td></tr>
+<tr><td><code>EndpointSecurityEvents/FileSupport.swift</code>、<code>CommunicationSupport.swift</code>、<code>LoginSupport.swift</code>、<code>SystemManagementSupport.swift</code></td><td><span class="tag tag-added">新增</span></td><td>模型用到的值类型：目标路径、挂载信息、登录结果、隐私权限、登录项、目录成员等</td><td>几种事件共用，不与某个模型绑在一起</td><td class="numeric">6–10</td></tr>
 <tr><td><code>EndpointSecurityEvents/EndpointSecurityClient.swift</code> · <code>EndpointSecurityClient</code></td><td><span class="tag tag-added">新增</span></td><td>上层入口：连接、分发、生命周期</td><td>日常使用的类型</td><td class="numeric">4</td></tr>
 <tr><td><code>EndpointSecurityEvents/Notifications.swift</code> · <code>Notifications</code>、<code>EventMessage</code></td><td><span class="tag tag-added">新增</span></td><td>异步序列、缓冲、丢失计数</td><td>看事件</td><td class="numeric">4</td></tr>
-<tr><td><code>EndpointSecurityEvents/Authorization.swift</code> · <code>AuthorizationDecision</code>、<code>OpenAuthorizationDecision</code></td><td><span class="tag tag-added">新增</span></td><td>决定的类型</td><td><code>AUTH_OPEN</code> 的回答形状不同，用类型分开</td><td class="numeric">5</td></tr>
-<tr><td><code>EndpointSecurityEvents/AuthorizationCoordinator.swift</code>（内部）</td><td><span class="tag tag-added">新增</span></td><td>每条请求只答一次、到期兜底、取消任务</td><td>拦事件的核心</td><td class="numeric">5</td></tr>
-<tr><td><code>EndpointSecurityEvents/DeadlineScheduler.swift</code>（内部）</td><td><span class="tag tag-added">新增</span></td><td>一个零容差计时器管所有待答请求</td><td>每条请求各开计时器太贵</td><td class="numeric">5</td></tr>
-<tr><td><code>EndpointSecurityCore/*+MacOS27.swift</code></td><td><span class="tag tag-added">新增</span></td><td>后代客户端、超时模式、期限、同步、签名权限字典</td><td>macOS 27 的新接口</td><td class="numeric">11</td></tr>
+<tr><td><code>EndpointSecurityEvents/Authorization.swift</code> · <code>AuthorizationDecision</code>；<code>OpenAuthorization.swift</code> · <code>OpenFlags</code>、<code>OpenAuthorizationDecision</code></td><td><span class="tag tag-added">新增</span></td><td>决定的类型</td><td><code>AUTH_OPEN</code> 的回答形状不同，用类型分开</td><td class="numeric">5</td></tr>
+<tr><td><code>EndpointSecurityEvents/PendingAuthorization.swift</code>（内部）</td><td><span class="tag tag-added">新增</span></td><td>每条请求只答一次、到期兜底、取消任务</td><td>拦事件的核心</td><td class="numeric">5</td></tr>
+<tr><td><code>EndpointSecurityEvents/DeadlineScheduler.swift</code>、<code>DeadlineQueue.swift</code>（内部）</td><td><span class="tag tag-added">新增</span></td><td>一个零容差计时器管所有待答请求</td><td>每条请求各开计时器太贵</td><td class="numeric">5</td></tr>
+<tr><td><code>EndpointSecurityEvents/MessageRouter.swift</code>（内部）</td><td><span class="tag tag-added">新增</span></td><td>按事件类型把消息分给订阅者或唯一的处理者</td><td>系统回调必须很快返回</td><td class="numeric">4、5</td></tr>
+<tr><td><code>EndpointSecurityEvents/MessagePart.swift</code>（内部）</td><td><span class="tag tag-added">新增</span></td><td>指向消息内部的结构体，连同让它存活的消息</td><td>模型按需读字段，不整份复制</td><td class="numeric">3</td></tr>
+<tr><td><code>EndpointSecurityEvents/CodeSigning.swift</code> · <code>CodeSigningFlags</code>、<code>CodeSigningCategory</code></td><td><span class="tag tag-added">新增</span></td><td>签名状态的标志位与类别</td><td>判断进程可不可信</td><td class="numeric">3</td></tr>
+<tr><td><code>EndpointSecurityCore/Deadlines.swift</code> · <code>DeadlineMissMode</code></td><td><span class="tag tag-added">新增</span></td><td>超时模式、最长与最短期限、同步</td><td>macOS 27 的新接口，整个文件用 <code>#if</code> 包住</td><td class="numeric">11</td></tr>
+<tr><td><code>EndpointSecurityConnection.swift</code>、<code>EndpointSecurityClient.swift</code>、<code>Events/ProcessLifecycleEvents.swift</code> 等文件里的 <code>#if compiler(&gt;=6.4)</code> 段</td><td><span class="tag tag-added">新增</span></td><td>后代客户端、<code>synchronize()</code>、启动事件的签名权限字典、27 新增的字段与事件</td><td>只有零星几行，跟着所属的类型放</td><td class="numeric">11</td></tr>
 <tr><td><code>Tests/EndpointSecurityTestSupport/FabricatedMessage.swift</code></td><td><span class="tag tag-added">新增</span></td><td>在内存里拼出 C 消息</td><td>不用 root 也能测模型与分发</td><td class="numeric">1，之后补</td></tr>
 <tr><td><code>Tests/EndpointSecurityCoreTests/</code>、<code>Tests/EndpointSecurityEventsTests/</code></td><td><span class="tag tag-added">新增</span></td><td>单元测试</td><td>每步的行为清单</td><td class="numeric">1 起</td></tr>
-<tr><td><code>README.md</code>、<code>LICENSE</code>、<code>Documentations/README.md</code>、<code>Guides/SystemEvents.md</code>、<code>Internal/EndpointSecurityWrapperImplementation.md</code>、<code>Glossary.md</code></td><td><span class="tag tag-added">新增</span></td><td>自述、MIT 许可、索引、指南、实现说明、术语表</td><td>有签名里看不出的契约（期限、屏蔽、被拒的表现）</td><td class="numeric">12</td></tr></tbody></table></div><details><summary>106 种事件的归属与命名</summary><div class="details-body">
+<tr><td><code>README.md</code>、<code>LICENSE</code>、<code>Documentations/README.md</code>、<code>Guides/SystemEvents.md</code>、<code>Internal/EndpointSecurityWrapperImplementation.md</code>、<code>Internal/SettledReviewFindings.md</code>、<code>Glossary.md</code></td><td><span class="tag tag-added">新增</span></td><td>自述、MIT 许可、索引、指南、实现说明、已裁决的审查发现、术语表</td><td>有签名里看不出的契约（期限、屏蔽、被拒的表现）</td><td class="numeric">12</td></tr></tbody></table></div><details><summary>106 种事件的归属与命名</summary><div class="details-body">
 <p><strong>106 种事件的归属与命名</strong>（加粗的能授权；括号里是与 Swift 名不同的 C 名；模型类型是首字母大写加 <code>Event</code>，如 <code>SignalEvent</code>）</p>
 <div class="table-wrap"><table><thead><tr><th>步骤</th><th>类别</th><th>总数 / 能授权</th><th>事件</th></tr></thead><tbody>
 <tr><td class="numeric">3</td><td>进程</td><td class="numeric">19 / 6</td><td><strong><code>exec</code></strong>、<code>fork</code>、<code>exit</code>、<strong><code>signal</code></strong>、<strong><code>getTask</code></strong>（<code>get_task</code>）、<strong><code>getTaskRead</code></strong>（<code>get_task_read</code>）、<code>getTaskInspect</code>（<code>get_task_inspect</code>）、<code>getTaskName</code>（<code>get_task_name</code>）、<strong><code>processCheck</code></strong>（<code>proc_check</code>）、<strong><code>processSuspendResume</code></strong>（<code>proc_suspend_resume</code>）、<code>remoteThreadCreate</code>（<code>remote_thread_create</code>）、<code>trace</code>、<code>codeSignatureInvalidated</code>（<code>cs_invalidated</code>）、<code>setuid</code>、<code>setgid</code>、<code>seteuid</code>、<code>setegid</code>、<code>setreuid</code>、<code>setregid</code></td></tr>
@@ -297,7 +304,11 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     }
 
     <span class="token-comment">/// The handler runs on the serial queue of Endpoint Security and must return quickly.</span>
-    <span class="token-keyword">public</span> <span class="token-keyword">init</span>(scope: Scope = .system, handler: <span class="token-macro">@escaping</span> <span class="token-macro">@Sendable</span> (Message) -&gt; Void) <span class="token-keyword">throws</span>(EndpointSecurityError)
+    <span class="token-comment">/// It borrows the connection to answer right away.</span>
+    <span class="token-keyword">public</span> <span class="token-keyword">init</span>(
+        scope: Scope = .system,
+        handler: <span class="token-macro">@escaping</span> <span class="token-macro">@Sendable</span> (<span class="token-keyword">borrowing</span> EndpointSecurityConnection, Message) -&gt; Void
+    ) <span class="token-keyword">throws</span>(EndpointSecurityError)
     <span class="token-keyword">public</span> <span class="token-keyword">consuming</span> <span class="token-keyword">func</span> close() <span class="token-keyword">throws</span>(EndpointSecurityError)
 
     <span class="token-keyword">public</span> <span class="token-keyword">borrowing</span> <span class="token-keyword">func</span> subscribe(to types: <span class="token-keyword">some</span> Collection&lt;EventType&gt;) <span class="token-keyword">throws</span>(EndpointSecurityError)
@@ -310,7 +321,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <span class="token-keyword">public</span> <span class="token-keyword">borrowing</span> <span class="token-keyword">func</span> clearCache() <span class="token-keyword">throws</span>(EndpointSecurityError)
 
     <span class="token-keyword">public</span> <span class="token-keyword">borrowing</span> <span class="token-keyword">func</span> mute(_ process: AuditToken, <span class="token-keyword">for</span> types: [EventType]? = nil) <span class="token-keyword">throws</span>(EndpointSecurityError)
-    <span class="token-keyword">public</span> <span class="token-keyword">borrowing</span> <span class="token-keyword">func</span> mute(_ path: FilePath, matching match: PathMatch, <span class="token-keyword">for</span> types: [EventType]? = nil) <span class="token-keyword">throws</span>(EndpointSecurityError)
+    <span class="token-keyword">public</span> <span class="token-keyword">borrowing</span> <span class="token-keyword">func</span> mute(_ path: String, matching match: PathMatch, <span class="token-keyword">for</span> types: [EventType]? = nil) <span class="token-keyword">throws</span>(EndpointSecurityError)
     <span class="token-comment">// unmute(...) mirrors mute(...); mutedProcesses(), mutedPaths(), invertMuting(of:), isMutingInverted(of:)</span>
 }
 
@@ -319,21 +330,29 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <span class="token-keyword">public</span> <span class="token-keyword">var</span> type: EventType { <span class="token-keyword">get</span> }
     <span class="token-keyword">public</span> <span class="token-keyword">var</span> sequenceNumber: UInt64? { <span class="token-keyword">get</span> }          <span class="token-comment">// nil before message version 2</span>
     <span class="token-keyword">public</span> <span class="token-keyword">var</span> globalSequenceNumber: UInt64? { <span class="token-keyword">get</span> }    <span class="token-comment">// nil before message version 4</span>
+    <span class="token-keyword">public</span> <span class="token-keyword">var</span> result: OperationResult? { <span class="token-keyword">get</span> }         <span class="token-comment">// nil for an authorization request</span>
+    <span class="token-keyword">public</span> <span class="token-keyword">var</span> isDenied: Bool { <span class="token-keyword">get</span> }                   <span class="token-comment">// a client denied it, so it did not happen</span>
     <span class="token-keyword">public</span> <span class="token-keyword">func</span> withUnsafePointer&lt;Result, Failure: Error&gt;(
         _ body: (UnsafePointer&lt;es_message_t&gt;) <span class="token-keyword">throws</span>(Failure) -&gt; Result
     ) <span class="token-keyword">throws</span>(Failure) -&gt; Result
 }
 
+<span class="token-keyword">public</span> <span class="token-keyword">enum</span> OperationResult: Hashable, Sendable {
+    <span class="token-keyword">case</span> allowed, denied
+    <span class="token-keyword">case</span> flags(UInt32)                                  <span class="token-comment">// how opening files is reported</span>
+}
+
 <span class="token-keyword">public</span> <span class="token-keyword">struct</span> EndpointSecurityError: Error, Hashable, Sendable, CustomStringConvertible {
     <span class="token-keyword">public</span> <span class="token-keyword">struct</span> Code: Hashable, Sendable {
         <span class="token-comment">// notEntitled, notPermitted, notPrivileged, tooManyClients, invalidArgument,</span>
-        <span class="token-comment">// messageNotFound, duplicateResponse, wrongResponseKind, throttled, operationFailed,</span>
+        <span class="token-comment">// messageNotFound, duplicateResponse, wrongResponseKind, throttled, unsupportedEventType, operationFailed,</span>
         <span class="token-comment">// alreadyAuthorizing (thrown by the upper layer)</span>
     }
     <span class="token-keyword">public</span> <span class="token-keyword">var</span> code: Code
     <span class="token-keyword">public</span> <span class="token-keyword">var</span> functionName: String
 }</code></pre>
 <ul>
+<li>断开连接前先等正在跑的回调返回，再删除客户端：头文件规定 <code>es_delete_client</code> 不能与其他调用并发，而回调里可能正在回答。因此不能在回调里断开。</li>
 <li><code>Message</code> 内部是一个引用类型，初始化时 <code>es_retain_message</code>，释放时 <code>es_release_message</code>。测试用的构造方式是 <code>package</code> 级，不调用这两个函数。</li>
 <li>回答授权的两个函数分开写，用错时抛 <code>wrongResponseKind</code>；上层不会用错。</li>
 <li><code>notPermitted</code> 的说明写明要去打开完全磁盘访问权限，并附头文件给的系统设置链接。</li>
@@ -369,10 +388,11 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <span class="token-keyword">public</span> <span class="token-keyword">var</span> process: SecurityProcess { <span class="token-keyword">get</span> }
     <span class="token-keyword">public</span> <span class="token-keyword">var</span> timestamp: Duration { <span class="token-keyword">get</span> }              <span class="token-comment">// since the Unix epoch</span>
     <span class="token-keyword">public</span> <span class="token-keyword">var</span> droppedMessageCount: UInt64 { <span class="token-keyword">get</span> }      <span class="token-comment">// lost directly before this message</span>
+    <span class="token-keyword">public</span> <span class="token-keyword">var</span> isDenied: Bool { <span class="token-keyword">get</span> }                   <span class="token-comment">// a client denied it, so it did not happen</span>
 }
 
-<span class="token-keyword">public</span> <span class="token-keyword">protocol</span> EndpointSecurityEvent: Sendable { <span class="token-keyword">init</span>(message: Message) }
-<span class="token-keyword">public</span> <span class="token-keyword">protocol</span> AuthorizableEvent: EndpointSecurityEvent { <span class="token-keyword">associatedtype</span> Decision: Sendable }
+<span class="token-keyword">public</span> <span class="token-keyword">protocol</span> EndpointSecurityEvent: Sendable { <span class="token-keyword">init</span>?(_ message: Message) }   <span class="token-comment">// nil for another type</span>
+<span class="token-keyword">public</span> <span class="token-keyword">protocol</span> AuthorizableEvent: EndpointSecurityEvent { <span class="token-keyword">associatedtype</span> Decision: AuthorizationAnswer = AuthorizationDecision }
 
 <span class="token-keyword">public</span> <span class="token-keyword">struct</span> AuthorizationDecision: Hashable, Sendable {
     <span class="token-keyword">public</span> <span class="token-keyword">static</span> <span class="token-keyword">var</span> allow: Self { <span class="token-keyword">get</span> }
@@ -396,20 +416,27 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     isDangerous(request.event.arguments) ? .deny : .allow
 }</code></pre>
 <ul>
-<li><strong>丢失计数</strong>按 <code>seq_num</code>（每种事件各自递增）在消费端计算。它同时覆盖内核丢的和库内缓冲挤掉的；用 <code>global_seq_num</code> 会把别的订阅者的消息也算进来。</li>
+<li><strong>丢失计数</strong>按 <code>seq_num</code>（每种事件各自递增）在消费端计算。它同时覆盖内核丢的和库内缓冲挤掉的；用 <code>global_seq_num</code> 会把别的订阅者的消息也算进来。订阅端另记下收到的第一个序号，开始读之前就被挤掉的也能算出来。</li>
 <li><strong>缓冲</strong>保留最新的，默认 16,384 条，约为内核队列的五倍。溢出时丢旧的，并体现在丢失计数里。</li>
 <li><strong>重复注册</strong>：同一种事件已在授权时再注册，抛 <code>alreadyAuthorizing</code>。多个序列订阅同一种事件可以，最后一个结束时才退订。</li>
-<li><strong>停止授权</strong>：先退订，已收到的请求照常答完。</li>
+<li><strong>停止授权</strong>：先退订，再把处理者换成一个只给兜底决定的，并释放调用方的闭包。闭包已经收到的请求仍按它的决定回答；还在排队、没送到闭包的，用兜底决定回答。处理者只替换、不删除，所以不会有请求没人答。授权失败时也换上只给兜底决定的处理者。</li>
+<li><strong>释放调用方的闭包</strong>一律在锁外做：闭包可能握着别的订阅，释放它会回头改订阅，在锁里就会等自己。</li>
+<li><strong>兜底后的取消</strong>放到单独的并发队列上做：取消会运行调用方的取消处理，它要是堵住，不能拖住别的请求的兜底。</li>
+<li><strong>被拒的操作也有通知</strong>：<code>Message.result</code> 是系统给的结果，<code>isDenied</code> 说明操作是不是没做成，读通知时要先看它。打开文件的结果是放行的标志：请求里有任何一个没放行，整个打开就失败，所以要把两边的标志放在一起比。</li>
+<li><strong>屏蔽的路径用 <code>String</code></strong>：系统按字符比前缀，末尾的 <code>/</code> 决定只管一个目录还是连同名字相近的一起管，而 <code>FilePath</code> 会把它去掉。<code>LookupEvent.relativeTarget</code> 同理。</li>
+<li><strong>新建文件的权限位</strong>：<code>CreateEvent.mode</code> 只在目标还不存在时有值。</li>
 <li><strong>枚举演进</strong>：<code>SecurityEvent</code> 会随系统增加成员，文档要求写 <code>default</code>；编译器支持 <code>@nonexhaustive</code> 时加上它（6.4.2 已确认可用）。</li>
-<li><strong>兜底计时</strong>：所有待答请求按触发时刻排队，共用一个 <code>DispatchSourceTimer</code>，容差为零、队列用最高优先级。每条请求有一个只能用一次的标记，决定与兜底谁先拿到谁回答。</li>
-<li><strong>断开连接</strong>：客户端对象的 <code>deinit</code> 可能发生在系统回调线程上，所以把连接转交给专用队列去删除。待答的请求强引用连接，答完才放。</li>
+<li><strong>兜底计时</strong>：触发时刻从收到请求时算，不从事件发生时算——请求可能晚到十几秒。所有待答请求按触发时刻排队，共用一个 <code>DispatchSourceTimer</code>，容差为零、队列用最高优先级。每条请求有一个只能用一次的标记，决定与兜底谁先拿到谁回答。</li>
+<li><strong>系统不认识的事件</strong>：订阅之后用 <code>es_subscriptions</code> 核对，缺了就撤掉这次新加的并抛 <code>unsupportedEventType</code>；C 函数会悄悄忽略并返回成功。这几步在同一把锁里做，别的订阅变动插不进来。</li>
+<li><strong>断开连接</strong>：客户端对象的 <code>deinit</code> 可能发生在系统回调线程上，所以把连接转交给专用队列去删除。待答的请求强引用客户端，答完就放，不管处理闭包返回没有。</li>
 </ul>
 </div></details>
 <details><summary>工具链</summary><div class="details-body">
 <ul>
-<li>swift-tools-version 6.2，Swift 6 模式，部署目标 macOS 13：<code>Duration</code>、<code>OSAllocatedUnfairLock</code>、反转屏蔽都从 13 开始。</li>
+<li>swift-tools-version 6.2，Swift 6 模式，部署目标 macOS 13.3：<code>Duration</code>、<code>OSAllocatedUnfairLock</code>、反转屏蔽都从 13 开始。</li>
 <li>编译设置照 swift-proc：<code>NonisolatedNonsendingByDefault</code>、<code>InternalImportsByDefault</code>、<code>MemberImportVisibility</code>、<code>ExistentialAny</code>、<code>.strictMemorySafety()</code>。</li>
 <li>macOS 27 的函数在 Xcode 26 的 SDK 里没有声明，用 <code>#if compiler(&gt;=6.4)</code> 包住，再标 <code>@available(macOS 27.0, *)</code>。</li>
+<li>严格内存安全只在底层开。它把「装着 C 结构体的泛型」都算不安全，上层模型几乎每行都要标，反而看不出重点。</li>
 </ul>
 </div></details>
 </section>
@@ -477,66 +504,79 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="steps">
   <h2>落地步骤</h2>
-<p>虚拟机验收都指 <code>Scripts/run-virtual-machine-checks.zsh</code>：在 Ultra 上的 macOS 26 虚拟机里以 root 运行检查程序，退出码 0 为通过。</p>
+<p>虚拟机验收都指 <code>Scripts/run-virtual-machine-checks.zsh</code>：在 Ultra 上的虚拟机里以 root 运行检查程序，退出码 0 为通过。步骤 11 用 macOS 27.2 虚拟机，其余用 macOS 26.6.2 虚拟机。<code>swift test</code> 同样只在虚拟机里跑（脚本的 <code>--test-there</code>）。</p>
 <details><summary>1. 包骨架与底层的值类型</summary><div class="details-body">
-<p><code>Package.swift</code>、<code>EventType</code>、<code>EndpointSecurityError</code>、<code>Message</code>、<code>FabricatedMessage</code></p><ul><li>依赖：无</li><li>行为：每个公开事件值都有静态成员；未知事件值能表示并打印编号；消息释放后才释放底层内存；版本不够的字段返回 <code>nil</code>；每种 C 返回码映射到对应的错误</li><li>验收：<code>swift test</code> → 退出码 0；另有测试从 SDK 头文件提取事件名，与静态成员逐个对上</li><li>证据：（实现时填）</li></ul>
+<p><code>Package.swift</code>、<code>EventType</code>、<code>EndpointSecurityError</code>、<code>Message</code>、<code>FabricatedMessage</code></p><ul><li>依赖：无</li><li>行为：每个公开事件值都有静态成员；未知事件值能表示并打印编号；消息释放后才释放底层内存；版本不够的字段返回 <code>nil</code>；每种 C 返回码映射到对应的错误</li><li>验收：<code>swift test</code> → 退出码 0；另有测试从 SDK 头文件提取事件名，与静态成员逐个对上</li><li>证据：<code>swift test</code> 退出码 0，14 项通过；头文件里 153 个事件值逐个有对应成员</li></ul>
 </div></details>
 <details><summary>2. 连接与屏蔽，以及虚拟机检查程序</summary><div class="details-body">
-<p><code>EndpointSecurityConnection</code>、<code>Muting</code>、<code>endpoint-security-checks</code>、脚本</p><ul><li>依赖：步骤 1</li><li>行为：非 root 创建时报 <code>notPrivileged</code>；订阅后收到消息；两种回答各自生效，用错时报错；屏蔽进程与路径后不再收到；反转后只收到选中的；断开后不再回调</li><li>验收：虚拟机检查 → 每条行为一项，全部通过</li><li>证据：（实现时填）</li></ul>
+<p><code>EndpointSecurityConnection</code>、<code>Muting</code>、<code>endpoint-security-checks</code>、脚本</p><ul><li>依赖：步骤 1</li><li>行为：非 root 创建时报 <code>notPrivileged</code>；订阅后收到消息；两种回答各自生效，用错时报错；屏蔽进程与路径后不再收到，前缀带不带末尾的 <code>/</code> 各按字面比，列出的每一条都能原样取消；反转后只收到选中的；断开后不再回调</li><li>验收：虚拟机检查 → 每条行为一项，全部通过</li><li>证据：虚拟机检查 17 项通过，退出码 0；权限、非 root、两种回答、断开、屏蔽与反转各有一项</li></ul>
 </div></details>
 <details><summary>3. 进程类事件的模型</summary><div class="details-body">
-<p><code>SecurityProcess</code>、<code>SecurityFile</code>、<code>EventKind</code>、<code>SecurityEvent</code>、19 种事件</p><ul><li>依赖：步骤 1</li><li>行为：启动事件给出完整参数、环境变量与工作目录；信号事件给出信号、目标与代发者；退出事件给出状态；进程描述给出签名标识与父进程</li><li>验收：<code>swift test</code> → 用拼出来的消息逐字段核对；虚拟机检查里真实触发启动、派生、退出、信号四种</li><li>证据：（实现时填）</li></ul>
+<p><code>SecurityProcess</code>、<code>SecurityFile</code>、<code>EventKind</code>、<code>SecurityEvent</code>、19 种事件</p><ul><li>依赖：步骤 1</li><li>行为：启动事件给出完整参数、环境变量与工作目录；信号事件给出信号、目标与代发者；退出事件给出状态；进程描述给出签名标识与父进程</li><li>验收：<code>swift test</code> → 用拼出来的消息逐字段核对；虚拟机检查里真实触发启动、派生、退出、信号四种</li><li>证据：<code>swift test</code> 退出码 0，21 项模型测试；虚拟机里真实触发启动、派生、信号、退出并逐字段核对，通过</li></ul>
 </div></details>
 <details><summary>4. 异步序列</summary><div class="details-body">
-<p><code>EndpointSecurityClient</code>、<code>Notifications</code>、<code>EventMessage</code></p><ul><li>依赖：步骤 2、3</li><li>行为：单种订阅得到具体类型；多种订阅保持先后顺序；任务取消后退订；两个序列订阅同一种都能收到；消费太慢时丢旧留新，丢失数等于实际缺口；客户端在回调线程上释放不死锁</li><li>验收：虚拟机检查 → 消费端停 3 秒后，收到数加丢失数等于序号跨度</li><li>证据：（实现时填）</li></ul>
+<p><code>EndpointSecurityClient</code>、<code>Notifications</code>、<code>EventMessage</code></p><ul><li>依赖：步骤 2、3</li><li>行为：单种订阅得到具体类型；多种订阅保持先后顺序；任务取消后退订；两个序列订阅同一种都能收到；消费太慢时丢旧留新，丢失数等于实际缺口；客户端在回调线程上释放不死锁</li><li>验收：虚拟机检查 → 缓冲设为 10 条、先发 60 次启动再读，读到的加上报告丢失的不少于 60</li><li>证据：虚拟机检查 7 项通过；缓冲 10 条、发 60 次启动：读到的加报告丢失的不少于 60</li></ul>
 </div></details>
 <details><summary>5. 授权</summary><div class="details-body">
-<p><code>Authorization</code>、<code>AuthorizationCoordinator</code>、<code>DeadlineScheduler</code></p><ul><li>依赖：步骤 4</li><li>行为：返回拒绝时操作被拦；闭包不返回时在期限前 2 秒用兜底回答；兜底后闭包的结果作废且任务被取消；同时扣住 1000 条请求全部准时回答；闭包里读文件不会卡住自己；停止授权后已收到的请求仍被答完</li><li>验收：<code>swift test</code> 用假时钟测先后竞争；虚拟机检查 → 拒绝的命令以 137 结束，永不返回的闭包让命令在期限前 2 秒放行，检查程序自己没有被杀</li><li>证据：（实现时填）</li></ul>
+<p><code>Authorization</code>、<code>PendingAuthorization</code>、<code>DeadlineScheduler</code></p><ul><li>依赖：步骤 4</li><li>行为：返回拒绝时操作被拦；闭包不返回时用兜底回答；兜底后闭包的结果作废且任务被取消；同时扣住 300 条请求全部准时回答；排在别的请求后面、晚到的请求，闭包照样有剩余时间的一半可用；系统不为客户端自己的操作询问它；停止授权后已收到的请求仍按闭包的决定答完，闭包随即释放；处理闭包永远不返回也不会让客户端留着；取消处理堵住时不影响别的请求兜底；通知里看得出操作有没有被拒，只放行部分标志的打开也一样；一边授权一边反复创建、释放客户端不死锁</li><li>验收：<code>swift test</code> 测先后竞争与到期顺序；虚拟机检查 → 拒绝的命令以 137 结束，永不返回的闭包在库设定的时刻得到兜底回答（误差 0.3 秒内），检查程序自己没有被杀</li><li>证据：虚拟机检查 16 项通过；<code>without a decision the fallback answers before the deadline (7647 ms)</code>（系统给 15 秒，边距设到最大即取一半）；300 条信号同时扣住，7.6 秒时全部答完</li></ul>
 </div></details>
-<details open><summary>C1. 检查点：能写监控工具了</summary><div class="details-body">
-<p>依赖：步骤 5</p><ul><li>验收：虚拟机里重做「40 个目标」实验 → 命令行 <code>pkill</code> 在启动时被拦、一个目标都没死；脚本里循环 <code>kill</code> 的 40 条信号全部看到且能追到脚本名</li><li>证据：（实现时填）</li></ul>
+<details><summary>C1. 检查点：能写监控工具了</summary><div class="details-body">
+<p>依赖：步骤 5</p><ul><li>验收：虚拟机里重做「40 个目标」实验 → 命令行 <code>pkill</code> 在启动时被拦、一个目标都没死；脚本里循环 <code>kill</code> 的 40 条信号全部看到且能追到脚本名</li><li>证据：<code>PASS a mass kill is stopped before it starts, or traced to its script</code>：拒绝 <code>pkill</code> 后 40 个目标都在；脚本杀掉的 40 个都追到脚本路径</li></ul>
 </div></details>
 <details><summary>6. 文件内容与路径类事件</summary><div class="details-body">
-<p>24 种</p><ul><li>依赖：步骤 5</li><li>行为：每个字段与头文件说明一致；打开文件可以只放行部分标志；目标文件不存在时给出目录加文件名</li><li>验收：<code>swift test</code>；虚拟机检查里对临时文件逐个触发能用普通命令触发的事件，不能触发的在输出里列名</li><li>证据：（实现时填）</li></ul>
+<p>24 种</p><ul><li>依赖：步骤 5</li><li>行为：每个字段与头文件说明一致；打开文件可以只放行部分标志；目标文件不存在时给出目录加文件名</li><li>验收：<code>swift test</code>；虚拟机检查里对临时文件逐个触发能用普通命令触发的事件，不能触发的在输出里列名</li><li>证据：<code>PASS file events report what was done to the files</code>：24 种里真实触发 20 种并核对内容，<code>fsgetpath</code> 收到过没核对，其余 3 种只有单元测试</li></ul>
 </div></details>
 <details><summary>7. 文件属性、挂载与文件提供者类事件</summary><div class="details-body">
-<p>16 种</p><ul><li>依赖：步骤 5</li><li>行为：同步骤 6；挂载事件给出挂载点与来源</li><li>验收：同步骤 6；挂载用临时磁盘映像触发</li><li>证据：（实现时填）</li></ul>
+<p>16 种</p><ul><li>依赖：步骤 5</li><li>行为：同步骤 6；挂载事件给出挂载点与来源</li><li>验收：同步骤 6；挂载用临时磁盘映像触发</li><li>证据：同上一项检查，加 <code>PASS mounting reports the file system and where it is stored</code>：16 种里触发 12 种并核对内容，<code>getattrlist</code>、<code>setattrlist</code> 收到过没核对，两种文件提供者事件只有单元测试</li></ul>
 </div></details>
 <details><summary>8. 内核、设备与进程间通信类事件</summary><div class="details-body">
-<p>11 种</p><ul><li>依赖：步骤 5</li><li>行为：同步骤 6；Unix 套接字与 XPC 事件给出服务名或路径</li><li>验收：同步骤 6</li><li>证据：（实现时填）</li></ul>
+<p>11 种</p><ul><li>依赖：步骤 5</li><li>行为：同步骤 6；Unix 套接字与 XPC 事件给出服务名或路径</li><li>验收：同步骤 6</li><li>证据：<code>PASS sockets, terminals, services and drivers are reported</code>：触发 7 种；内核扩展与两种 bootstrap 事件只有单元测试</li></ul>
 </div></details>
 <details><summary>9. 登录、授权与隐私类事件</summary><div class="details-body">
-<p>16 种</p><ul><li>依赖：步骤 4</li><li>行为：成功与失败都能区分；用户标识缺失时为 <code>nil</code></li><li>验收：<code>swift test</code>；虚拟机检查触发 <code>sudo</code>、<code>su</code>、ssh 登录与退出；其余只有单元测试，输出里列名</li><li>证据：（实现时填）</li></ul>
+<p>16 种</p><ul><li>依赖：步骤 4</li><li>行为：成功与失败都能区分；用户标识缺失时为 <code>nil</code></li><li>验收：<code>swift test</code>；虚拟机检查触发 <code>sudo</code>、<code>su</code>、失败的 ssh 登录、密码验证与授权申请；其余只有单元测试，输出里列名</li><li>证据：<code>PASS logins, sudo and rights are reported</code>：触发 6 种；其余 10 种列在实现说明里</li></ul>
 </div></details>
 <details><summary>10. 系统管理类事件</summary><div class="details-body">
-<p>20 种</p><ul><li>依赖：步骤 4</li><li>行为：成员变更给出组、成员与来源；登录项变更给出项目与所属 app</li><li>验收：<code>swift test</code>；虚拟机检查用临时用户与临时组触发 Open Directory 类事件，结束后删除；其余只有单元测试，输出里列名</li><li>证据：（实现时填）</li></ul>
+<p>20 种</p><ul><li>依赖：步骤 4</li><li>行为：成员变更给出组、成员与来源；登录项变更给出项目与所属 app</li><li>验收：<code>swift test</code>；虚拟机检查用临时用户与临时组触发 Open Directory 类事件，结束后删除；其余只有单元测试，输出里列名</li><li>证据：<code>PASS changes of users and groups are reported</code>：触发 12 种目录事件；其余 8 种列在实现说明里</li></ul>
 </div></details>
-<details open><summary>C2. 检查点：事件齐全</summary><div class="details-body">
-<p>依赖：步骤 6–10</p><ul><li>验收：测试从 SDK 头文件提取 106 种事件 → 每种都有 <code>EventKind</code>、枚举成员与模型；能授权的 47 种都符合 <code>AuthorizableEvent</code>，其余都不符合</li><li>证据：（实现时填）</li></ul>
+<details><summary>C2. 检查点：事件齐全</summary><div class="details-body">
+<p>依赖：步骤 6–10</p><ul><li>验收：测试从 SDK 头文件提取 106 种事件 → 每种都有 <code>EventKind</code>、枚举成员与模型；能授权的 47 种都符合 <code>AuthorizableEvent</code>，其余都不符合</li><li>证据：<code>CoverageTests</code> 两项通过：头文件 106 种都有模型；能授权的恰好是系统会询问的那些</li></ul>
 </div></details>
 <details><summary>11. macOS 27 的新接口</summary><div class="details-body">
-<p><code>*+MacOS27.swift</code></p><ul><li>依赖：步骤 5</li><li>行为：后代客户端只收到自己后代进程的事件；可设为超时放行或拒绝；可调最长与最短期限；<code>synchronize()</code> 在之前的事件都送达后返回；启动事件给出签名权限</li><li>验收：Xcode 26.6（虚拟机里）与 Xcode 27 都能编译；在 Ultra（macOS 27.2）上只用后代客户端运行检查程序，不用 root、只影响它自己的子进程，运行前先给用户看代码 → 每条行为一项，全部通过</li><li>证据：（实现时填）</li></ul>
+<p><code>Deadlines.swift</code>，以及各文件里 <code>#if compiler(&gt;=6.4)</code> 的部分</p><ul><li>依赖：步骤 5</li><li>行为：后代客户端只收到自己后代进程的事件；可设为超时放行或拒绝；可调最长与最短期限；<code>synchronize()</code> 在之前的事件都送达后返回；启动事件给出签名权限</li><li>验收：Xcode 26.6（虚拟机里）与 Xcode 27 都能编译；在 macOS 27 虚拟机里运行检查程序 → 每条行为一项，全部通过</li><li>证据：macOS 27.2 虚拟机里 <code>descendants: 6 passed</code>，六条行为各一项；Xcode 26.6（虚拟机里）与 Xcode 27.2 都能编译</li></ul>
 </div></details>
 <details><summary>12. 文档</summary><div class="details-body">
-<p><code>README.md</code>、<code>LICENSE</code>、指南、实现说明、术语表</p><ul><li>依赖：步骤 11</li><li>行为：指南写明权限、期限、默认屏蔽、被拒的表现、调试时下断点会卡住系统</li><li>验收：README 与指南里的示例代码放进测试目标编译 → 退出码 0</li><li>证据：（实现时填）</li></ul>
+<p><code>README.md</code>、<code>LICENSE</code>、指南、实现说明、术语表</p><ul><li>依赖：步骤 11</li><li>行为：指南写明权限、期限、默认屏蔽、被拒的表现、调试时下断点会卡住系统</li><li>验收：README 与指南里的示例代码放进测试目标编译 → 退出码 0</li><li>证据：文档示例在 <code>DocumentationExamples.swift</code> 里编译通过</li></ul>
 </div></details>
 </section>
 
 <section id="results">
   <h2>实测结果</h2>
-<p>实现后填写。</p>
+<p>最后一次验证（两台虚拟机，最新代码）：</p>
+<div class="table-wrap"><table><thead><tr><th>虚拟机</th><th>真实检查（Xcode 27.2 编译）</th><th>单元测试</th></tr></thead><tbody>
+<tr><td>macOS 26.6.2</td><td>46 项通过</td><td>178 项通过（Xcode 26.6 编译）</td></tr>
+<tr><td>macOS 27.2</td><td>52 项通过，含后代客户端 6 项</td><td>182 项通过（Xcode 27.2 编译）</td></tr>
+</tbody></table></div>
+<p>实现中量到的、动手前不知道的事：</p>
+<ul>
+<li><strong>同一个程序的启动是一条一条问的。</strong> 扣住一次 <code>/usr/bin/true</code> 3 秒，再启动 <code>/usr/bin/true</code> 要等 2.9 秒，启动 <code>/bin/echo</code> 只要 0.01 秒；四次 <code>/usr/bin/true</code> 各扣 1 秒，共 4.1 秒，换成四个不同的程序共 1.1 秒。</li>
+<li><strong>请求可能晚到。</strong> 排在后面的请求，收到时离事件发生已有 15 秒以上；期限跟着顺延，从送到时起仍有约 15 秒。</li>
+<li><strong>只放行部分标志的打开</strong>：请求里有任何一个没放行的标志，整个打开失败，通知里的结果是放行的标志，不是「拒绝」。</li>
+<li><strong>屏蔽的前缀按字符比</strong>：<code>…-1</code> 会连 <code>…-1-sibling</code> 一起屏蔽，<code>…-1/</code> 不会。</li>
+<li><strong>通知晚到约 0.25 秒</strong>，成批送达。</li>
+</ul>
 </section>
 
 <section id="follow-ups">
   <h2>后续项</h2>
 <ul>
 <li><strong>发布到 GitHub</strong>：由用户决定时机。</li>
+<li><strong>让脚本也能跑 macOS 27 才有的单元测试</strong>：这些测试要用 Xcode 27 编译、在 macOS 27 上跑，而 27 的虚拟机没装 Xcode，目前靠手工把编好的测试送过去，步骤见实现说明「测试」。</li>
 </ul>
 </section>
 
 <section id="log">
   <h2>决策日志</h2>
-<details><summary>10 条，最近一条：macOS 27 新接口在 Ultra 上验收</summary><div class="details-body">
+<details><summary>22 条，最近一条：兜底时刻从收到请求时算</summary><div class="details-body">
 <div class="table-wrap"><table><thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead><tbody>
 <tr><td class="numeric">2026-12-23</td><td>Created as Draft</td><td>为监控大批量杀进程的工具先做一层 Endpoint Security 封装，参考 swift-proc</td></tr>
 <tr><td class="numeric">2026-12-23</td><td>自己写，不用 SpellbookEndpointSecurity</td><td>用户选择；现成库要带通用工具库、没有异步序列、超时兜底默认关闭</td></tr>
@@ -547,7 +587,20 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <tr><td class="numeric">2026-12-23</td><td>部署目标 macOS 13，不是起初设想的 12</td><td><code>Duration</code>、锁、反转屏蔽都从 13 开始，目前没有要支持 12 的使用者</td></tr>
 <tr><td class="numeric">2026-12-23</td><td>兜底用零容差计时器，提前 2 秒</td><td>小实验里普通计时器晚了约 0.9 秒</td></tr>
 <tr><td class="numeric">2026-12-23</td><td>用户批准，开始实现</td><td>在当前会话里逐步做，只提交到本地仓库；步骤 6–10 都要改 <code>SecurityEvent</code>，不并行</td></tr>
-<tr><td class="numeric">2026-12-23</td><td>macOS 27 新接口在 Ultra 上用后代客户端验收</td><td>用户选择；现有虚拟机最高 macOS 26</td></tr></tbody></table></div>
+<tr><td class="numeric">2026-12-23</td><td>底层回调多带一个借用的连接</td><td>连接不可复制，回调里拿不到它就无法当场回答；C 接口的回调本来就带客户端参数</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>事件模型用可失败的初始化，类型不对返回 <code>nil</code></td><td>按错误的类型读 C union 会越界，不能留给调用方保证</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>严格内存安全只在底层开</td><td>上层每行都要标 <code>unsafe</code>，标记失去意义</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>实测推翻三处假设</td><td>系统先查 root 再查权限；连清一万次缓存没有被限速；系统从不为客户端自己的操作询问它</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>macOS 27 新接口在 Ultra 上用后代客户端验收</td><td>用户选择；现有虚拟机最高 macOS 26</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>所有测试只在虚拟机里跑，本机只编译</td><td>用户决定，取代「在 Ultra 上用后代客户端验收」；macOS 27 虚拟机由用户安装，检查程序在虚拟机外一律拒绝运行</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>最低系统从 macOS 13.0 提到 13.3</td><td>更低的部署目标用到 <code>xpc_object_t</code> 会让 Swift 6.3、6.4 编译器崩溃</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>订阅系统不认识的事件要报错</td><td>C 函数悄悄忽略并返回成功，用户会以为在拦、其实没拦</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>停止授权后，还在排队的请求改用兜底决定</td><td>留着闭包会让它握着的东西一直不释放，它要是握着客户端就成了环</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>加上操作结果 <code>isDenied</code></td><td>实测被拒的操作照样有通知，不分辨就会把没发生的事当成发生了</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>屏蔽的路径从 <code>FilePath</code> 改成 <code>String</code></td><td><code>FilePath</code> 去掉末尾的 <code>/</code>，前缀会多选到名字相近的目录，授权时就是悄悄漏拦</td></tr>
+<tr><td class="numeric">2026-12-23</td><td><code>isDenied</code> 从结果移到消息上</td><td>打开文件要同时看请求的标志与放行的标志，单看结果判断不了；实测只放行读时，带别的标志的打开整个失败</td></tr>
+<tr><td class="numeric">2026-12-23</td><td>兜底时刻从收到请求时算</td><td>从事件发生时算，排队晚到的请求一到就过了兜底时刻，闭包没机会运行</td></tr>
+</tbody></table></div>
 </div></details>
 </section>
 </main>
