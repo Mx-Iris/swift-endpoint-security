@@ -24,6 +24,8 @@ struct Check: Sendable {
 
     var name: String
     var requirement: Requirement = .root
+    /// Whether the check mostly waits. Such checks run at the same time.
+    var isSlow = false
     var body: @Sendable () async throws -> Void
 }
 

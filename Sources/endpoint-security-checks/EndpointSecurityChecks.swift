@@ -8,7 +8,7 @@ import Darwin
 /// program refuses to run outside a virtual machine.
 @main
 struct EndpointSecurityChecks {
-    static let checks = connectionChecks + notificationChecks
+    static let checks = connectionChecks + notificationChecks + authorizationChecks
 
     static func main() async {
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -22,21 +22,64 @@ struct EndpointSecurityChecks {
             exit(2)
         }
         let filter = arguments.dropFirst().first
-        var passedCount = 0
-        var failedCount = 0
-        for check in checks where check.requirement == requirement && (filter.map(check.name.contains) ?? true) {
-            let start = ContinuousClock.now
-            do {
-                try await check.body()
-                passedCount += 1
-                print("PASS  \(check.name) (\(milliseconds(since: start)) ms)")
-            } catch {
-                failedCount += 1
-                print("FAIL  \(check.name): \(error)")
-            }
+        let selected = checks.filter { $0.requirement == requirement && (filter.map($0.name.contains) ?? true) }
+        var results: [Bool] = []
+        for check in selected where !check.isSlow {
+            results.append(await run(check))
         }
+        results += await withTaskGroup(of: Bool.self) { group in
+            for check in selected where check.isSlow {
+                group.addTask { await run(check) }
+            }
+            var results: [Bool] = []
+            for await hasPassed in group {
+                results.append(hasPassed)
+            }
+            return results
+        }
+        let passedCount = results.count { $0 }
+        let failedCount = results.count - passedCount
+        ChildProcess.killRemaining()
         print("\(requirement.rawValue): \(passedCount) passed, \(failedCount) failed")
         exit(failedCount == 0 && passedCount > 0 ? 0 : 1)
+    }
+
+    /// The system may allow 30 seconds for an answer, so a slow check can take
+    /// that long.
+    private static let timeLimit = Duration.seconds(45)
+
+    private static func run(_ check: Check) async -> Bool {
+        let start = ContinuousClock.now
+        // A check may hang in a call that cannot be cancelled. Unlike a task
+        // group, a stream does not wait for it.
+        let (results, continuation) = AsyncStream.makeStream(of: Result<Void, any Error>.self)
+        let body = Task {
+            do {
+                try await check.body()
+                continuation.yield(.success(()))
+            } catch {
+                continuation.yield(.failure(error))
+            }
+        }
+        let timeout = Task {
+            try await Task.sleep(for: timeLimit)
+            continuation.yield(.failure(CheckFailure("still running after \(timeLimit)")))
+        }
+        defer {
+            body.cancel()
+            timeout.cancel()
+        }
+        for await result in results {
+            switch result {
+            case .success:
+                print("PASS  \(check.name) (\(milliseconds(since: start)) ms)")
+                return true
+            case .failure(let error):
+                print("FAIL  \(check.name): \(error)")
+                return false
+            }
+        }
+        return false
     }
 
     private static func milliseconds(since start: ContinuousClock.Instant) -> Int64 {

@@ -1,0 +1,206 @@
+import Darwin
+import EndpointSecurityEvents
+import System
+
+/// A child whose launch is asked about in a process of its own. `posix_spawn`
+/// waits for the decision about the launch, so this program cannot start a
+/// child directly that it wants to hold back.
+private func launchThroughShell(_ command: String) throws(CheckFailure) -> ChildProcess {
+    try ChildProcess("/bin/sh", "-c", command)
+}
+
+/// Waits for `child` without blocking the threads that run handlers.
+private func outcome(of child: ChildProcess) async -> ChildProcess.Outcome {
+    await withCheckedContinuation { continuation in
+        let thread = ThreadBody { continuation.resume(returning: child.wait()) }
+        thread.start()
+    }
+}
+
+let authorizationChecks: [Check] = [
+    Check(name: "the handler decides about each launch by its arguments") {
+        let client = try EndpointSecurityClient()
+        try client.authorize(.exec, fallback: .allow) { request in
+            request.event.arguments.contains("deny-me") ? .deny : .allow
+        }
+        try expectEqual(ChildProcess("/usr/bin/true", "deny-me").wait(), .killed(signal: SIGKILL), "the denied launch")
+        try expectEqual(ChildProcess("/usr/bin/true", "allow-me").wait(), .exited(status: 0), "the allowed launch")
+    },
+    Check(name: "a denied signal fails for the sender and spares the target") {
+        let client = try EndpointSecurityClient()
+        let target = try ChildProcess("/bin/sleep", "30")
+        try client.authorize(.signal, fallback: .allow) { request in
+            request.event.signal == .userDefined1 && request.event.target.processIdentifier.rawValue == target.identifier
+                ? .deny : .allow
+        }
+        try expectEqual(
+            ChildProcess("/bin/kill", "-USR1", String(target.identifier)).wait(), .exited(status: 1), "the denied kill"
+        )
+        try expectEqual(kill(target.identifier, 0), 0, "the target is alive")
+        try expectEqual(
+            ChildProcess("/bin/kill", "-TERM", String(target.identifier)).wait(), .exited(status: 0), "the allowed kill"
+        )
+        try expectEqual(target.wait(), .killed(signal: SIGTERM), "the target")
+    },
+    Check(name: "the system does not ask a client about its own process") {
+        // Handlers rely on this: they may open files and send signals while
+        // they decide about those.
+        let client = try EndpointSecurityClient(configuration: .init(mutesCurrentProcess: false))
+        let wasAsked = LockedValue(false)
+        try client.authorize(.signal, fallback: .allow) { request in
+            if request.process.processIdentifier == .current {
+                wasAsked.withValue { $0 = true }
+            }
+            return .deny
+        }
+        let target = try ChildProcess("/bin/sleep", "30")
+        try expectEqual(kill(target.identifier, SIGUSR1), 0, "the result of kill")
+        try expectEqual(target.wait(), .killed(signal: SIGUSR1), "the target")
+        try expect(!wasAsked.withValue { $0 }, "the client was asked")
+    },
+    Check(name: "a kind can only be decided once at a time, and again after stopping") {
+        let client = try EndpointSecurityClient()
+        try client.authorize(.exec, fallback: .allow) { _ in .allow }
+        try expectError(.alreadyAuthorizing) {
+            try client.authorize(.exec, fallback: .allow) { _ in .allow }
+        }
+        try client.stopAuthorizing(.exec)
+        try client.stopAuthorizing(.exec)
+        try expectEqual(client.withConnection { try $0.subscriptions() }, [], "after stopping")
+        try client.authorize(.exec, fallback: .allow) { request in
+            request.event.arguments.contains("deny-me-again") ? .deny : .allow
+        }
+        try expectEqual(
+            ChildProcess("/usr/bin/true", "deny-me-again").wait(), .killed(signal: SIGKILL), "after starting again"
+        )
+    },
+    Check(name: "a request that waits when deciding stops still gets its decision") {
+        let client = try EndpointSecurityClient()
+        let (arrivals, arrival) = AsyncStream.makeStream(of: Void.self)
+        let (releases, release) = AsyncStream.makeStream(of: Void.self)
+        try client.authorize(.exec, fallback: .allow) { request in
+            guard request.event.arguments.contains("held-while-stopping") else {
+                return .allow
+            }
+            arrival.yield()
+            for await _ in releases { break }
+            return .deny
+        }
+        let child = try launchThroughShell("/usr/bin/true held-while-stopping & wait $!")
+        for await _ in arrivals { break }
+        try client.stopAuthorizing(.exec)
+        release.yield()
+        try expectEqual(await outcome(of: child), .exited(status: 128 + SIGKILL), "the launch")
+    },
+    Check(name: "clients can come and go while they decide") {
+        // Lets the last reference to a client go away in every place it can:
+        // here, in the handler of Endpoint Security, and in a decision.
+        let load = try launchThroughShell("i=0; while [ $i -lt 400 ]; do /usr/bin/true; i=$((i+1)); done")
+        for _ in 0 ..< 100 {
+            var client: EndpointSecurityClient? = try EndpointSecurityClient()
+            try client?.authorize(.exec, fallback: .allow) { _ in .allow }
+            try await Task.sleep(for: .milliseconds(5))
+            client = nil
+        }
+        try expectEqual(await outcome(of: load), .exited(status: 0), "the launches meanwhile")
+    },
+    Check(name: "without a decision the fallback answers before the deadline", isSlow: true) {
+        // Half of the time the system allows, usually 15 seconds, is the least
+        // a client waits, so this asks for the longest margin.
+        let client = try EndpointSecurityClient(configuration: .init(answerMargin: .seconds(60)))
+        let wasCancelled = LockedValue(false)
+        let allowedInterval = LockedValue(Duration.zero)
+        try client.authorize(.exec, fallback: .deny) { request in
+            guard request.event.arguments.contains("never-decided") else {
+                return .allow
+            }
+            if let deadline = request.message.deadline {
+                let interval = MachAbsoluteTime(rawValue: deadline.rawValue - request.message.machTime.rawValue)
+                allowedInterval.withValue { $0 = interval.duration }
+            }
+            try? await Task.sleep(for: .seconds(300))
+            wasCancelled.withValue { [isCancelled = Task.isCancelled] in $0 = isCancelled }
+            return .allow
+        }
+        let start = ContinuousClock.now
+        let child = try launchThroughShell("/usr/bin/true never-decided & wait $!")
+        try expectEqual(await outcome(of: child), .exited(status: 128 + SIGKILL), "the launch")
+        let waited = start.duration(to: .now)
+        let expected = allowedInterval.withValue { $0 } / 2
+        try expect(expected > .seconds(1), "the system allowed only \(expected * 2)")
+        try expect(waited >= expected && waited < expected + .milliseconds(300), "waited \(waited), expected \(expected)")
+        try await Task.sleep(for: .milliseconds(100))
+        try expect(wasCancelled.withValue { $0 }, "the handler was not cancelled")
+        // The client is still at work.
+        try expectEqual(ChildProcess("/usr/bin/true", "afterwards").wait(), .exited(status: 0), "a later launch")
+    },
+    Check(name: "300 requests that nobody decides are all answered in time", isSlow: true) {
+        let client = try EndpointSecurityClient(configuration: .init(answerMargin: .seconds(60)))
+        let heldCount = LockedValue(0)
+        try client.authorize(.exec, fallback: .allow) { request in
+            if request.event.arguments.contains("one-of-many") {
+                heldCount.withValue { $0 += 1 }
+                try? await Task.sleep(for: .seconds(300))
+            }
+            return .allow
+        }
+        let child = try launchThroughShell("""
+            pids=; i=0
+            while [ $i -lt 300 ]; do /usr/bin/true one-of-many & pids="$pids $!"; i=$((i+1)); done
+            for pid in $pids; do wait $pid || exit 1; done
+            """)
+        try expectEqual(await outcome(of: child), .exited(status: 0), "the launches")
+        try expectEqual(heldCount.withValue { $0 }, 300, "held requests")
+    },
+    // What the library was made for: a command that would kill many processes
+    // at once is stopped before it starts, and one that hides in a script is
+    // traced to it.
+    Check(name: "a mass kill is stopped before it starts, or traced to its script") {
+        let targetCount = 40
+        let duration = "98765\(getpid() % 10)"
+        let targets = try (0 ..< targetCount).map { _ throws(CheckFailure) in try ChildProcess("/bin/sleep", duration) }
+        let client = try EndpointSecurityClient()
+        let signals = try client.notifications(of: [.signal, .exec])
+        try client.authorize(.exec, fallback: .allow) { request in
+            request.event.target.executable.path == "/usr/bin/pkill" && request.event.arguments.contains(duration)
+                ? .deny : .allow
+        }
+        try expectEqual(
+            ChildProcess("/usr/bin/pkill", "-f", duration).wait(), .killed(signal: SIGKILL), "the denied pkill"
+        )
+        for target in targets {
+            try expectEqual(kill(target.identifier, 0), 0, "a target after the denied pkill")
+        }
+
+        let script = "/private/tmp/endpoint-security-checks-cleanup-\(getpid()).sh"
+        try writeExecutable("#!/bin/sh\nfor target in \"$@\"; do kill $target; done\n", to: script)
+        defer { unlink(script) }
+        let cleanup = try ChildProcess(script, arguments: targets.map { String($0.identifier) })
+        try expectEqual(cleanup.wait(), .exited(status: 0), "the script")
+
+        var scripts: [ProcessIdentifier: String] = [:]
+        var victims: [ProcessIdentifier: String] = [:]
+        let identifiers = Set(targets.map { ProcessIdentifier(rawValue: $0.identifier) })
+        for await message in signals {
+            switch message.event {
+            case .exec(let event):
+                // /bin/sh starts the shell that does the work in its place, and
+                // that second launch no longer mentions the script.
+                if let script = event.script {
+                    scripts[event.target.processIdentifier] = script.path.string
+                }
+            case .signal(let event) where identifiers.contains(event.target.processIdentifier):
+                victims[event.target.processIdentifier] = scripts[message.process.processIdentifier]
+            default:
+                break
+            }
+            if victims.count == targetCount {
+                break
+            }
+        }
+        try expectEqual(Set(victims.values), [script], "the scripts behind \(victims.count) signals")
+        for target in targets {
+            target.wait()
+        }
+    },
+]

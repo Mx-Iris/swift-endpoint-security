@@ -13,6 +13,18 @@ internal import os
 /// }
 /// ```
 ///
+/// Deciding is a closure that returns the decision, so that no request can be
+/// left without an answer:
+///
+/// ```swift
+/// try client.authorize(.exec, fallback: .allow) { request in
+///     request.event.arguments.contains("--dangerous") ? .deny : .allow
+/// }
+/// ```
+///
+/// Keep a reference to the client for as long as it should decide. Sequences
+/// of notifications keep it alive themselves.
+///
 /// Creating a client needs the
 /// `com.apple.developer.endpoint-security.client` entitlement, root, and Full
 /// Disk Access.
@@ -21,15 +33,27 @@ internal import os
 public final class EndpointSecurityClient: Sendable {
     /// How a client behaves.
     public struct Configuration: Sendable {
-        /// Whether the client leaves out what its own process does.
+        /// Whether notifications leave out what the client's own process does.
         ///
-        /// Turning this off makes a deadlock easy: a handler that opens a file
-        /// while it authorizes opens waits for itself.
+        /// Without this, a reader that writes down what it reads sees its own
+        /// writes and never comes to an end. Authorization is not affected:
+        /// the system never asks a client about its own process. It does ask
+        /// about other processes that work for it, so a handler that waits for
+        /// a child or a service can still end up waiting for itself.
         public var mutesCurrentProcess: Bool
 
+        /// How long before the system's deadline the client answers a request
+        /// itself when the handler has not decided. It never waits for less
+        /// than half of the time the system allows.
+        ///
+        /// Missing the deadline is worse than a premature fallback: the system
+        /// kills the client.
+        public var answerMargin: Duration
+
         /// Creates a configuration.
-        public init(mutesCurrentProcess: Bool = true) {
+        public init(mutesCurrentProcess: Bool = true, answerMargin: Duration = .seconds(2)) {
             self.mutesCurrentProcess = mutesCurrentProcess
+            self.answerMargin = answerMargin
         }
 
         /// The configuration for most programs.
@@ -50,10 +74,16 @@ public final class EndpointSecurityClient: Sendable {
 
     private let box: Unmanaged<ConnectionBox>
     private let router: MessageRouter
+    private let scheduler = DeadlineScheduler()
+    private let answerMargin: Duration
 
     // Serializes changes of the subscriptions, so that adding the first
     // receiver of a type cannot overtake removing the last one.
     private let subscriptionLock = OSAllocatedUnfairLock()
+
+    /// The authorization types that are subscribed to. Only used while holding
+    /// ``subscriptionLock``.
+    private nonisolated(unsafe) var authorizedTypes: Set<EventType> = []
 
     private static let disposalQueue = DispatchQueue(label: "EndpointSecurityClient.disposal")
 
@@ -73,6 +103,7 @@ public final class EndpointSecurityClient: Sendable {
             try connection.mute(.current)
         }
         self.router = router
+        answerMargin = configuration.answerMargin
         box = Unmanaged.passRetained(ConnectionBox(connection))
     }
 
@@ -190,6 +221,121 @@ extension EndpointSecurityClient {
             // The only failure is one that Endpoint Security does not explain,
             // and messages without a receiver are ignored anyway.
             try? connection.unsubscribe(from: unusedTypes)
+        }
+    }
+}
+
+// MARK: - Deciding
+
+extension EndpointSecurityClient {
+    /// Decides about every event of one kind from now on.
+    ///
+    /// The process that caused an event waits for the decision, and so does
+    /// everything that waits for that process. Decide fast, and only subscribe
+    /// to kinds that are rare or that matter: opening files happens thousands
+    /// of times a second.
+    ///
+    /// - Parameters:
+    ///   - kind: The kind. Only events that can be authorized compile.
+    ///   - fallback: The answer when `decide` takes too long; see
+    ///     ``Configuration/answerMargin``. The task that runs `decide` is then
+    ///     cancelled and its result ignored.
+    ///   - decide: Returns the decision. Runs in a task of its own for each
+    ///     request, so requests do not wait for each other.
+    /// - Throws: ``EndpointSecurityError``, with
+    ///   ``EndpointSecurityError/Code/alreadyAuthorizing`` when the client
+    ///   already decides about this kind.
+    ///
+    /// The corresponding C functions are `es_subscribe`,
+    /// `es_respond_auth_result` and `es_respond_flags_result`.
+    public func authorize<Event: AuthorizableEvent>(
+        _ kind: EventKind<Event>,
+        fallback: Event.Decision,
+        decide: @escaping @Sendable (EventMessage<Event>) async -> Event.Decision
+    ) throws(EndpointSecurityError) {
+        guard let type = kind.authorizationType else {
+            // The SDK the library was built with does not know the type yet.
+            throw EndpointSecurityError(code: .invalidArgument, functionName: "es_subscribe")
+        }
+        subscriptionLock.lock()
+        defer {
+            subscriptionLock.unlock()
+        }
+        guard !authorizedTypes.contains(type) else {
+            throw EndpointSecurityError(code: .alreadyAuthorizing, functionName: "es_subscribe")
+        }
+        router.setAuthorizer({ [weak self] message in
+            // Without a client the connection is about to go, which ends the
+            // wait for an answer.
+            self?.handle(message, fallback: fallback, decide: decide)
+        }, for: type)
+        try withConnection { connection throws(EndpointSecurityError) in
+            try connection.subscribe(to: [type])
+        }
+        authorizedTypes.insert(type)
+    }
+
+    /// Stops deciding about one kind of event.
+    ///
+    /// Requests that are already waiting still get their decision from the
+    /// handler. Does nothing when the client does not decide about the kind.
+    ///
+    /// The corresponding C function is `es_unsubscribe`.
+    public func stopAuthorizing<Event: AuthorizableEvent>(_ kind: EventKind<Event>) throws(EndpointSecurityError) {
+        subscriptionLock.lock()
+        defer {
+            subscriptionLock.unlock()
+        }
+        guard let type = kind.authorizationType, authorizedTypes.contains(type) else {
+            return
+        }
+        try withConnection { connection throws(EndpointSecurityError) in
+            try connection.unsubscribe(from: [type])
+        }
+        authorizedTypes.remove(type)
+    }
+
+    private func handle<Event: AuthorizableEvent>(
+        _ message: Message,
+        fallback: Event.Decision,
+        decide: @escaping @Sendable (EventMessage<Event>) async -> Event.Decision
+    ) {
+        // Holding the client keeps the connection open until the answer.
+        let pending = PendingAuthorization { [self] response in
+            respond(to: message, with: response)
+        }
+        guard let event = Event(message), let deadline = message.deadline else {
+            pending.answer(fallback.response)
+            return
+        }
+        let fallbackTime = PendingAuthorization.fallbackTime(
+            receivedAt: message.machTime, deadline: deadline, margin: answerMargin
+        )
+        let timeout = scheduler.schedule(at: fallbackTime) {
+            pending.answer(fallback.response)
+        }
+        pending.onAnswer { [scheduler] in
+            scheduler.cancel(timeout)
+        }
+        let task = Task(priority: .high) {
+            let decision = await decide(EventMessage(message: message, event: event))
+            pending.answer(decision.response)
+        }
+        pending.onAnswer {
+            task.cancel()
+        }
+    }
+
+    private func respond(to message: Message, with response: AuthorizationResponse) {
+        withConnection { connection in
+            // An answer can only fail when the system has stopped waiting for
+            // it, and then there is nobody left to tell.
+            switch response.content {
+            case .decision(let isAllowed):
+                try? connection.respond(to: message, allowing: isAllowed, cachesResult: response.cachesResult)
+            case .flags(let flags):
+                try? connection.respond(to: message, allowingFlags: flags, cachesResult: response.cachesResult)
+            }
         }
     }
 }

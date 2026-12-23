@@ -1,6 +1,7 @@
 internal import os
 
-/// Hands each message to whoever subscribed to its type.
+/// Hands each message to whoever subscribed to its type: a notification to all
+/// its receivers, an authorization request to the one authorizer.
 ///
 /// The handler of Endpoint Security calls ``route(_:)`` for every message, so
 /// it only looks up a table and never runs code of the library's clients.
@@ -14,11 +15,17 @@ final class MessageRouter: Sendable {
     private struct State {
         var receivers: [EventType: [SubscriberIdentifier: Receiver]] = [:]
         var nextIdentifier: UInt64 = 0
+        var authorizers: [EventType: Receiver] = [:]
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     func route(_ message: Message) {
+        if message.isAuthorizationRequest {
+            let authorizer = state.withLock { $0.authorizers[message.type] }
+            authorizer?(message)
+            return
+        }
         let receivers = state.withLock { $0.receivers[message.type] }
         for receiver in (receivers ?? [:]).values {
             receiver(message)
@@ -62,5 +69,13 @@ final class MessageRouter: Sendable {
             }
             return unusedTypes
         }
+    }
+
+    /// Sets who answers the requests of `type`.
+    ///
+    /// An authorizer is replaced but never removed: requests that were queued
+    /// before the subscription ended still need an answer.
+    func setAuthorizer(_ authorizer: @escaping Receiver, for type: EventType) {
+        state.withLock { $0.authorizers[type] = authorizer }
     }
 }
