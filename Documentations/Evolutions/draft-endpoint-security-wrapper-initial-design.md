@@ -65,8 +65,8 @@
 **拦事件。** 注册时给出事件种类、兜底决定和一个闭包，闭包必须返回决定：
 
 - 只有 47 种可授权的事件能注册，其余编译不过。
-- 闭包在自己的任务里运行，慢了不影响其他事件。
-- 每条请求在期限前 2 秒仍没答案时，用兜底决定回答，并取消那个任务；期限不足 4 秒时取一半。之后闭包再返回的结果作废。
+- 闭包在自己的任务里运行，慢了不影响其他事件；例外是同一个程序的启动，系统自己就一条一条地问。
+- 每条请求在期限前 2 秒仍没答案时，用兜底决定回答，并取消那个任务；收到时剩余时间不足 4 秒的，取一半。之后闭包再返回的结果作废。
 - 没注册闭包就不会订阅授权事件，所以不存在收到了却没人答的情况。
 - 系统从不为客户端自己的操作来询问它，所以闭包里可以读文件、发信号；但替它干活的别的进程照样会问，等子进程或系统服务仍可能互相等待。通知默认不含本进程自己的事件，免得一边读一边写日志没完没了。
 
@@ -207,7 +207,7 @@ public struct EndpointSecurityConnection: ~Copyable, Sendable {
     public borrowing func clearCache() throws(EndpointSecurityError)
 
     public borrowing func mute(_ process: AuditToken, for types: [EventType]? = nil) throws(EndpointSecurityError)
-    public borrowing func mute(_ path: FilePath, matching match: PathMatch, for types: [EventType]? = nil) throws(EndpointSecurityError)
+    public borrowing func mute(_ path: String, matching match: PathMatch, for types: [EventType]? = nil) throws(EndpointSecurityError)
     // unmute(...) mirrors mute(...); mutedProcesses(), mutedPaths(), invertMuting(of:), isMutingInverted(of:)
 }
 
@@ -217,6 +217,7 @@ public struct Message: Sendable {
     public var sequenceNumber: UInt64? { get }          // nil before message version 2
     public var globalSequenceNumber: UInt64? { get }    // nil before message version 4
     public var result: OperationResult? { get }         // nil for an authorization request
+    public var isDenied: Bool { get }                   // a client denied it, so it did not happen
     public func withUnsafePointer<Result, Failure: Error>(
         _ body: (UnsafePointer<es_message_t>) throws(Failure) -> Result
     ) throws(Failure) -> Result
@@ -224,8 +225,7 @@ public struct Message: Sendable {
 
 public enum OperationResult: Hashable, Sendable {
     case allowed, denied
-    case flags(UInt32)                                  // how opening files is reported; 0 denies
-    public var isDenied: Bool { get }
+    case flags(UInt32)                                  // how opening files is reported
 }
 
 public struct EndpointSecurityError: Error, Hashable, Sendable, CustomStringConvertible {
@@ -312,15 +312,16 @@ try client.authorize(.exec, fallback: .allow) { request in
 - **丢失计数**按 `seq_num`（每种事件各自递增）在消费端计算。它同时覆盖内核丢的和库内缓冲挤掉的；用 `global_seq_num` 会把别的订阅者的消息也算进来。订阅端另记下收到的第一个序号，开始读之前就被挤掉的也能算出来。
 - **缓冲**保留最新的，默认 16,384 条，约为内核队列的五倍。溢出时丢旧的，并体现在丢失计数里。
 - **重复注册**：同一种事件已在授权时再注册，抛 `alreadyAuthorizing`。多个序列订阅同一种事件可以，最后一个结束时才退订。
-- **停止授权**：先退订，再把处理者换成一个只给兜底决定的，并释放调用方的闭包。闭包已经收到的请求仍按它的决定回答；还在排队、没送到闭包的，用兜底决定回答。处理者只替换、不删除，所以不会有请求没人答。
+- **停止授权**：先退订，再把处理者换成一个只给兜底决定的，并释放调用方的闭包。闭包已经收到的请求仍按它的决定回答；还在排队、没送到闭包的，用兜底决定回答。处理者只替换、不删除，所以不会有请求没人答。授权失败时也换上只给兜底决定的处理者。
 - **释放调用方的闭包**一律在锁外做：闭包可能握着别的订阅，释放它会回头改订阅，在锁里就会等自己。
 - **兜底后的取消**放到单独的并发队列上做：取消会运行调用方的取消处理，它要是堵住，不能拖住别的请求的兜底。
-- **被拒的操作也有通知**：`Message.result` 与 `EventMessage.isDenied` 说明结果，读通知时要先看它，才能当成真的发生过。
+- **被拒的操作也有通知**：`Message.result` 是系统给的结果，`isDenied` 说明操作是不是没做成，读通知时要先看它。打开文件的结果是放行的标志：请求里有任何一个没放行，整个打开就失败，所以要把两边的标志放在一起比。
+- **屏蔽的路径用 `String`**：系统按字符比前缀，末尾的 `/` 决定只管一个目录还是连同名字相近的一起管，而 `FilePath` 会把它去掉。`LookupEvent.relativeTarget` 同理。
 - **新建文件的权限位**：`CreateEvent.mode` 只在目标还不存在时有值。
 - **枚举演进**：`SecurityEvent` 会随系统增加成员，文档要求写 `default`；编译器支持 `@nonexhaustive` 时加上它（6.4.2 已确认可用）。
-- **兜底计时**：所有待答请求按触发时刻排队，共用一个 `DispatchSourceTimer`，容差为零、队列用最高优先级。每条请求有一个只能用一次的标记，决定与兜底谁先拿到谁回答。
+- **兜底计时**：触发时刻从收到请求时算，不从事件发生时算——请求可能晚到十几秒。所有待答请求按触发时刻排队，共用一个 `DispatchSourceTimer`，容差为零、队列用最高优先级。每条请求有一个只能用一次的标记，决定与兜底谁先拿到谁回答。
 - **系统不认识的事件**：订阅之后用 `es_subscriptions` 核对，缺了就撤掉这次新加的并抛 `unsupportedEventType`；C 函数会悄悄忽略并返回成功。这几步在同一把锁里做，别的订阅变动插不进来。
-- **断开连接**：客户端对象的 `deinit` 可能发生在系统回调线程上，所以把连接转交给专用队列去删除。待答的请求强引用连接，答完才放。
+- **断开连接**：客户端对象的 `deinit` 可能发生在系统回调线程上，所以把连接转交给专用队列去删除。待答的请求强引用客户端，答完就放，不管处理闭包返回没有。
 
 ### 工具链
 
@@ -351,9 +352,9 @@ try client.authorize(.exec, fallback: .allow) { request in
    - 证据：`swift test` 退出码 0，14 项通过；头文件里 153 个事件值逐个有对应成员
 2. **连接与屏蔽，以及虚拟机检查程序** —— `EndpointSecurityConnection`、`Muting`、`endpoint-security-checks`、脚本
    - 依赖：步骤 1
-   - 行为：非 root 创建时报 `notPrivileged`；订阅后收到消息；两种回答各自生效，用错时报错；屏蔽进程与路径后不再收到；反转后只收到选中的；断开后不再回调
+   - 行为：非 root 创建时报 `notPrivileged`；订阅后收到消息；两种回答各自生效，用错时报错；屏蔽进程与路径后不再收到，前缀带不带末尾的 `/` 各按字面比，列出的每一条都能原样取消；反转后只收到选中的；断开后不再回调
    - 验收：虚拟机检查 → 每条行为一项，全部通过
-   - 证据：虚拟机检查 14 项通过，退出码 0；权限、非 root、两种回答、屏蔽与反转各有一项
+   - 证据：虚拟机检查 17 项通过，退出码 0；权限、非 root、两种回答、断开、屏蔽与反转各有一项
 3. **进程类事件的模型** —— `SecurityProcess`、`SecurityFile`、`EventKind`、`SecurityEvent`、19 种事件
    - 依赖：步骤 1
    - 行为：启动事件给出完整参数、环境变量与工作目录；信号事件给出信号、目标与代发者；退出事件给出状态；进程描述给出签名标识与父进程
@@ -366,9 +367,9 @@ try client.authorize(.exec, fallback: .allow) { request in
    - 证据：虚拟机检查 7 项通过；缓冲 10 条、发 60 次启动：读到的加报告丢失的不少于 60
 5. **授权** —— `Authorization`、`PendingAuthorization`、`DeadlineScheduler`
    - 依赖：步骤 4
-   - 行为：返回拒绝时操作被拦；闭包不返回时用兜底回答；兜底后闭包的结果作废且任务被取消；同时扣住 300 条请求全部准时回答；系统不为客户端自己的操作询问它；停止授权后已收到的请求仍按闭包的决定答完，闭包随即释放；取消处理堵住时不影响别的请求兜底；通知里看得出操作有没有被拒；一边授权一边反复创建、释放客户端不死锁
+   - 行为：返回拒绝时操作被拦；闭包不返回时用兜底回答；兜底后闭包的结果作废且任务被取消；同时扣住 300 条请求全部准时回答；排在别的请求后面、晚到的请求，闭包照样有剩余时间的一半可用；系统不为客户端自己的操作询问它；停止授权后已收到的请求仍按闭包的决定答完，闭包随即释放；处理闭包永远不返回也不会让客户端留着；取消处理堵住时不影响别的请求兜底；通知里看得出操作有没有被拒，只放行部分标志的打开也一样；一边授权一边反复创建、释放客户端不死锁
    - 验收：`swift test` 测先后竞争与到期顺序；虚拟机检查 → 拒绝的命令以 137 结束，永不返回的闭包在库设定的时刻得到兜底回答（误差 0.3 秒内），检查程序自己没有被杀
-   - 证据：虚拟机检查 14 项通过；`without a decision the fallback answers before the deadline (7639 ms)`（系统给 15 秒，边距设到最大即取一半）；300 条同时扣住 15.2 秒内全部答完
+   - 证据：虚拟机检查 16 项通过；`without a decision the fallback answers before the deadline (7647 ms)`（系统给 15 秒，边距设到最大即取一半）；300 条信号同时扣住，7.6 秒时全部答完
 
 C1. **检查点：能写监控工具了** —— 依赖：步骤 5
    - 验收：虚拟机里重做「40 个目标」实验 → 命令行 `pkill` 在启动时被拦、一个目标都没死；脚本里循环 `kill` 的 40 条信号全部看到且能追到脚本名
@@ -417,11 +418,25 @@ C2. **检查点：事件齐全** —— 依赖：步骤 6–10
 
 ## 实测结果
 
-实现后填写。
+最后一次验证（两台虚拟机，最新代码）：
+
+| 虚拟机 | 真实检查（Xcode 27.2 编译） | 单元测试 |
+|---|---|---|
+| macOS 26.6.2 | 46 项通过 | 178 项通过（Xcode 26.6 编译） |
+| macOS 27.2 | 52 项通过，含后代客户端 6 项 | 182 项通过（Xcode 27.2 编译） |
+
+实现中量到的、动手前不知道的事：
+
+- **同一个程序的启动是一条一条问的。** 扣住一次 `/usr/bin/true` 3 秒，再启动 `/usr/bin/true` 要等 2.9 秒，启动 `/bin/echo` 只要 0.01 秒；四次 `/usr/bin/true` 各扣 1 秒，共 4.1 秒，换成四个不同的程序共 1.1 秒。
+- **请求可能晚到。** 排在后面的请求，收到时离事件发生已有 15 秒以上；期限跟着顺延，从送到时起仍有约 15 秒。
+- **只放行部分标志的打开**：请求里有任何一个没放行的标志，整个打开失败，通知里的结果是放行的标志，不是「拒绝」。
+- **屏蔽的前缀按字符比**：`…-1` 会连 `…-1-sibling` 一起屏蔽，`…-1/` 不会。
+- **通知晚到约 0.25 秒**，成批送达。
 
 ## 后续项
 
 - **发布到 GitHub**：由用户决定时机。
+- **让脚本也能跑 macOS 27 才有的单元测试**：这些测试要用 Xcode 27 编译、在 macOS 27 上跑，而 27 的虚拟机没装 Xcode，目前靠手工把编好的测试送过去，步骤见实现说明「测试」。
 
 ## 决策日志
 
@@ -446,3 +461,6 @@ C2. **检查点：事件齐全** —— 依赖：步骤 6–10
 | 2026-12-23 | 订阅系统不认识的事件要报错 | C 函数悄悄忽略并返回成功，用户会以为在拦、其实没拦 |
 | 2026-12-23 | 停止授权后，还在排队的请求改用兜底决定 | 留着闭包会让它握着的东西一直不释放，它要是握着客户端就成了环 |
 | 2026-12-23 | 加上操作结果 `isDenied` | 实测被拒的操作照样有通知，不分辨就会把没发生的事当成发生了 |
+| 2026-12-23 | 屏蔽的路径从 `FilePath` 改成 `String` | `FilePath` 去掉末尾的 `/`，前缀会多选到名字相近的目录，授权时就是悄悄漏拦 |
+| 2026-12-23 | `isDenied` 从结果移到消息上 | 打开文件要同时看请求的标志与放行的标志，单看结果判断不了；实测只放行读时，带别的标志的打开整个失败 |
+| 2026-12-23 | 兜底时刻从收到请求时算 | 从事件发生时算，排队晚到的请求一到就过了兜底时刻，闭包没机会运行 |
