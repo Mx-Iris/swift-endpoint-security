@@ -1,0 +1,215 @@
+internal import Darwin
+package import EndpointSecurity
+
+/// A connection to Endpoint Security, one to one with the C client.
+///
+/// Creating a connection needs the
+/// `com.apple.developer.endpoint-security.client` entitlement, root, and Full
+/// Disk Access. A new connection delivers nothing until it subscribes.
+///
+/// All methods may be called from any thread. Deleting a C client, on the
+/// other hand, requires that nothing else uses it, which is why this type
+/// cannot be copied: whoever owns it when its lifetime ends is its only user.
+/// Do not let that happen inside `handler`.
+///
+/// The corresponding C type is `es_client_t`.
+@safe
+public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
+    package let client: OpaquePointer
+    private let ownsClient: Bool
+
+    /// Connects to Endpoint Security.
+    ///
+    /// - Parameter handler: Receives every message, one at a time and in
+    ///   order, together with the connection, to answer right away. The kernel
+    ///   queues only a few thousand messages and drops further ones, so return
+    ///   quickly and do the work elsewhere. An authorization request may be
+    ///   answered after the handler returned, through the connection this
+    ///   initializer creates, but it must be answered before
+    ///   ``Message/deadline``.
+    ///
+    /// The corresponding C function is `es_new_client`.
+    public init(
+        handler: @escaping @Sendable (borrowing EndpointSecurityConnection, Message) -> Void
+    ) throws(EndpointSecurityError) {
+        var client: OpaquePointer?
+        let result = unsafe es_new_client(&client) { client, message in
+            // Lends the handler the client it was called for. The handler
+            // cannot keep a borrowed connection, so this one cannot outlive
+            // the call.
+            let connection = unsafe EndpointSecurityConnection(borrowing: client)
+            unsafe handler(connection, Message(retaining: message))
+        }
+        if let error = EndpointSecurityError(result, functionName: "es_new_client") {
+            throw error
+        }
+        guard let client = unsafe client else {
+            throw EndpointSecurityError(code: .operationFailed, functionName: "es_new_client")
+        }
+        unsafe self.client = client
+        ownsClient = true
+    }
+
+    private init(borrowing client: OpaquePointer) {
+        unsafe self.client = client
+        ownsClient = false
+    }
+
+    deinit {
+        if ownsClient {
+            _ = unsafe es_delete_client(client)
+        }
+    }
+
+    /// Disconnects, reporting a failure that letting the connection go out of
+    /// scope would ignore.
+    ///
+    /// The corresponding C function is `es_delete_client`.
+    public consuming func close() throws(EndpointSecurityError) {
+        let client = unsafe client
+        discard self
+        if let error = unsafe EndpointSecurityError(es_delete_client(client), functionName: "es_delete_client") {
+            throw error
+        }
+    }
+
+    /// Calls `body` with the C client, for functions without a Swift
+    /// counterpart. Do not delete the client.
+    public func withUnsafeClient<Result: ~Copyable, Failure: Error>(
+        _ body: (OpaquePointer) throws(Failure) -> Result
+    ) throws(Failure) -> Result {
+        try unsafe body(client)
+    }
+}
+
+// MARK: - Subscriptions
+
+extension EndpointSecurityConnection {
+    /// Adds `types` to the subscriptions.
+    ///
+    /// Only subscribe to an authorization type when every request will be
+    /// answered: the process that caused it waits until then.
+    ///
+    /// The corresponding C function is `es_subscribe`.
+    public func subscribe(to types: some Collection<EventType>) throws(EndpointSecurityError) {
+        let rawTypes = types.map(\.rawValue)
+        if let error = unsafe EndpointSecurityError(
+            es_subscribe(client, rawTypes, UInt32(rawTypes.count)), functionName: "es_subscribe"
+        ) {
+            throw error
+        }
+    }
+
+    /// Removes `types` from the subscriptions. Messages that are already
+    /// queued still arrive.
+    ///
+    /// The corresponding C function is `es_unsubscribe`.
+    public func unsubscribe(from types: some Collection<EventType>) throws(EndpointSecurityError) {
+        let rawTypes = types.map(\.rawValue)
+        if let error = unsafe EndpointSecurityError(
+            es_unsubscribe(client, rawTypes, UInt32(rawTypes.count)), functionName: "es_unsubscribe"
+        ) {
+            throw error
+        }
+    }
+
+    /// Removes all subscriptions.
+    ///
+    /// The corresponding C function is `es_unsubscribe_all`.
+    public func unsubscribeFromAll() throws(EndpointSecurityError) {
+        if let error = unsafe EndpointSecurityError(es_unsubscribe_all(client), functionName: "es_unsubscribe_all") {
+            throw error
+        }
+    }
+
+    /// The types this connection is subscribed to.
+    ///
+    /// The corresponding C function is `es_subscriptions`.
+    public func subscriptions() throws(EndpointSecurityError) -> [EventType] {
+        var count = 0
+        let (result, rawTypes) = unsafe receivePointer(to: es_event_type_t.self) { pointer in
+            unsafe es_subscriptions(client, &count, pointer)
+        }
+        if let error = EndpointSecurityError(result, functionName: "es_subscriptions") {
+            throw error
+        }
+        defer {
+            unsafe free(rawTypes)
+        }
+        return unsafe UnsafeBufferPointer(start: rawTypes, count: count).map(EventType.init(rawValue:))
+    }
+}
+
+// MARK: - Answers
+
+extension EndpointSecurityConnection {
+    /// Answers an authorization request of any type but
+    /// ``EventType/authorizeOpen``.
+    ///
+    /// - Parameter cachesResult: Whether the system may answer the same
+    ///   question itself from now on, which only some types support.
+    ///
+    /// The corresponding C function is `es_respond_auth_result`.
+    public func respond(to message: Message, allowing isAllowed: Bool, cachesResult: Bool) throws(EndpointSecurityError) {
+        let result = unsafe message.withUnsafePointer { pointer in
+            unsafe es_respond_auth_result(
+                client, pointer, isAllowed ? ES_AUTH_RESULT_ALLOW : ES_AUTH_RESULT_DENY, cachesResult
+            )
+        }
+        if let error = EndpointSecurityError(result, functionName: "es_respond_auth_result") {
+            throw error
+        }
+    }
+
+    /// Answers an ``EventType/authorizeOpen`` request.
+    ///
+    /// - Parameters:
+    ///   - flags: The open flags to allow; 0 denies and `UInt32.max` allows
+    ///     everything. When caching, pass `UInt32.max` rather than the flags of
+    ///     the event: later opens with other flags would be denied.
+    ///   - cachesResult: Whether the system may answer the same question itself
+    ///     from now on.
+    ///
+    /// The corresponding C function is `es_respond_flags_result`.
+    public func respond(to message: Message, allowingFlags flags: UInt32, cachesResult: Bool) throws(EndpointSecurityError) {
+        let result = unsafe message.withUnsafePointer { pointer in
+            unsafe es_respond_flags_result(client, pointer, flags, cachesResult)
+        }
+        if let error = EndpointSecurityError(result, functionName: "es_respond_flags_result") {
+            throw error
+        }
+    }
+
+    /// Forgets the cached answers of all clients on the system.
+    ///
+    /// - Throws: ``EndpointSecurityError/Code/throttled`` when called too
+    ///   often.
+    ///
+    /// The corresponding C function is `es_clear_cache`.
+    public func clearCache() throws(EndpointSecurityError) {
+        if let error = unsafe EndpointSecurityError(es_clear_cache(client), functionName: "es_clear_cache") {
+            throw error
+        }
+    }
+}
+
+// MARK: - Lists
+
+/// Calls a C function that returns memory through a pointer.
+///
+/// The headers call the returned pointers nonnull, but nothing says what they
+/// are when there is nothing to return, so this receives them as optionals.
+package func receivePointer<Value>(
+    to type: Value.Type,
+    from body: (UnsafeMutablePointer<UnsafeMutablePointer<Value>>) -> es_return_t
+) -> (result: es_return_t, pointer: UnsafeMutablePointer<Value>?) {
+    var received: UnsafeMutablePointer<Value>?
+    let result = withUnsafeMutablePointer(to: &received) { optionalPointer in
+        unsafe optionalPointer.withMemoryRebound(
+            to: UnsafeMutablePointer<Value>.self, capacity: 1
+        ) { pointer in
+            unsafe body(pointer)
+        }
+    }
+    return unsafe (result, received)
+}

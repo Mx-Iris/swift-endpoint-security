@@ -3,9 +3,10 @@ package import EndpointSecurity
 /// An error from an Endpoint Security call.
 ///
 /// Three codes describe a setup problem rather than a failed operation, and
-/// each needs a different remedy: ``Code/notEntitled`` a different signature,
-/// ``Code/notPrivileged`` root, and ``Code/notPermitted`` the user's approval
-/// in System Settings.
+/// each needs a different remedy: ``Code/notPrivileged`` root,
+/// ``Code/notEntitled`` a different signature, and ``Code/notPermitted`` the
+/// user's approval in System Settings. The system asks for root first, so a
+/// program that lacks everything only learns about that.
 public struct EndpointSecurityError: Error, Hashable, Sendable {
     /// The kind of failure.
     public var code: Code

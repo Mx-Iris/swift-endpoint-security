@@ -34,6 +34,14 @@ let package = Package(
             swiftSettings: swiftSettings,
             linkerSettings: [.linkedLibrary("EndpointSecurity")]
         ),
+        // Checks the library against the real Endpoint Security. It has to be a
+        // program of its own because only a signed program can carry the
+        // entitlement; see Scripts/run-virtual-machine-checks.zsh.
+        .executableTarget(
+            name: "endpoint-security-checks",
+            dependencies: ["EndpointSecurityCore"],
+            swiftSettings: testSettings
+        ),
         .target(
             name: "EndpointSecurityTestSupport",
             dependencies: ["EndpointSecurityCore"],
