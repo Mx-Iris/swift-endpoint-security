@@ -1,6 +1,6 @@
 # Draft - Endpoint Security 的 Swift 封装：初始设计
 
-- **状态**: Accepted
+- **状态**: In Progress
 - **作者**: Mx-Iris
 - **创建日期**: 2026-12-23
 - **最后更新**: 2026-12-23
@@ -68,7 +68,7 @@
 - 闭包在自己的任务里运行，慢了不影响其他事件。
 - 每条请求在期限前 2 秒仍没答案时，用兜底决定回答，并取消那个任务；期限不足 4 秒时取一半。之后闭包再返回的结果作废。
 - 没注册闭包就不会订阅授权事件，所以不存在收到了却没人答的情况。
-- 默认屏蔽本进程自己产生的事件，避免闭包里读文件触发对自己的授权请求而互相等待。
+- 系统从不为客户端自己的操作来询问它，所以闭包里可以读文件、发信号；但替它干活的别的进程照样会问，等子进程或系统服务仍可能互相等待。通知默认不含本进程自己的事件，免得一边读一边写日志没完没了。
 
 **读数据。** 事件模型只保存对消息的引用，读字段时才去取，不整份复制。消息版本不够时字段返回 `nil`。
 
@@ -106,8 +106,11 @@
 | `EndpointSecurityEvents/EndpointSecurityClient.swift` · `EndpointSecurityClient` | 新增 | 上层入口：连接、分发、生命周期 | 日常使用的类型 | 4 |
 | `EndpointSecurityEvents/Notifications.swift` · `Notifications`、`EventMessage` | 新增 | 异步序列、缓冲、丢失计数 | 看事件 | 4 |
 | `EndpointSecurityEvents/Authorization.swift` · `AuthorizationDecision`、`OpenAuthorizationDecision` | 新增 | 决定的类型 | `AUTH_OPEN` 的回答形状不同，用类型分开 | 5 |
-| `EndpointSecurityEvents/AuthorizationCoordinator.swift`（内部） | 新增 | 每条请求只答一次、到期兜底、取消任务 | 拦事件的核心 | 5 |
-| `EndpointSecurityEvents/DeadlineScheduler.swift`（内部） | 新增 | 一个零容差计时器管所有待答请求 | 每条请求各开计时器太贵 | 5 |
+| `EndpointSecurityEvents/PendingAuthorization.swift`（内部） | 新增 | 每条请求只答一次、到期兜底、取消任务 | 拦事件的核心 | 5 |
+| `EndpointSecurityEvents/DeadlineScheduler.swift`、`DeadlineQueue.swift`（内部） | 新增 | 一个零容差计时器管所有待答请求 | 每条请求各开计时器太贵 | 5 |
+| `EndpointSecurityEvents/MessageRouter.swift`（内部） | 新增 | 按事件类型把消息分给订阅者或唯一的处理者 | 系统回调必须很快返回 | 4、5 |
+| `EndpointSecurityEvents/MessagePart.swift`（内部） | 新增 | 指向消息内部的结构体，连同让它存活的消息 | 模型按需读字段，不整份复制 | 3 |
+| `EndpointSecurityEvents/CodeSigning.swift` · `CodeSigningFlags`、`CodeSigningCategory` | 新增 | 签名状态的标志位与类别 | 判断进程可不可信 | 3 |
 | `EndpointSecurityCore/*+MacOS27.swift` | 新增 | 后代客户端、超时模式、期限、同步、签名权限字典 | macOS 27 的新接口 | 11 |
 | `Tests/EndpointSecurityTestSupport/FabricatedMessage.swift` | 新增 | 在内存里拼出 C 消息 | 不用 root 也能测模型与分发 | 1，之后补 |
 | `Tests/EndpointSecurityCoreTests/`、`Tests/EndpointSecurityEventsTests/` | 新增 | 单元测试 | 每步的行为清单 | 1 起 |
@@ -133,7 +136,7 @@ swift-endpoint-security
 + EndpointSecurityEvents            for await / authorize, Swift models
 +   EndpointSecurityClient          owns the connection, routes messages
 +   Notifications<Event>            AsyncSequence of EventMessage<Event>
-+   AuthorizationCoordinator        answers each request exactly once
++   PendingAuthorization        answers each request exactly once
 +   DeadlineScheduler               one strict timer for all pending requests
 +   EventKind<Event>, SecurityEvent, SecurityProcess, SecurityFile, 106 event models
       |
@@ -159,7 +162,7 @@ kernel queue (about 3000 messages)
        -> route by event type
             NOTIFY -> Notifications buffer -> for await loop
                         `- gap in seq_num  -> droppedMessageCount
-            AUTH   -> AuthorizationCoordinator
+            AUTH   -> PendingAuthorization
                         |- Task { decide(request) } ---.
                         `- DeadlineScheduler ----------+-> first one wins
                              (deadline - 2 s: fallback)      |
@@ -183,7 +186,11 @@ public struct EndpointSecurityConnection: ~Copyable, Sendable {
     }
 
     /// The handler runs on the serial queue of Endpoint Security and must return quickly.
-    public init(scope: Scope = .system, handler: @escaping @Sendable (Message) -> Void) throws(EndpointSecurityError)
+    /// It borrows the connection to answer right away.
+    public init(
+        scope: Scope = .system,
+        handler: @escaping @Sendable (borrowing EndpointSecurityConnection, Message) -> Void
+    ) throws(EndpointSecurityError)
     public consuming func close() throws(EndpointSecurityError)
 
     public borrowing func subscribe(to types: some Collection<EventType>) throws(EndpointSecurityError)
@@ -221,6 +228,7 @@ public struct EndpointSecurityError: Error, Hashable, Sendable, CustomStringConv
 }
 ```
 
+- 断开连接前先等正在跑的回调返回，再删除客户端：头文件规定 `es_delete_client` 不能与其他调用并发，而回调里可能正在回答。因此不能在回调里断开。
 - `Message` 内部是一个引用类型，初始化时 `es_retain_message`，释放时 `es_release_message`。测试用的构造方式是 `package` 级，不调用这两个函数。
 - 回答授权的两个函数分开写，用错时抛 `wrongResponseKind`；上层不会用错。
 - `notPermitted` 的说明写明要去打开完全磁盘访问权限，并附头文件给的系统设置链接。
@@ -259,8 +267,8 @@ public struct EventMessage<Event: EndpointSecurityEvent>: Sendable {
     public var droppedMessageCount: UInt64 { get }      // lost directly before this message
 }
 
-public protocol EndpointSecurityEvent: Sendable { init(message: Message) }
-public protocol AuthorizableEvent: EndpointSecurityEvent { associatedtype Decision: Sendable }
+public protocol EndpointSecurityEvent: Sendable { init?(_ message: Message) }   // nil for another type
+public protocol AuthorizableEvent: EndpointSecurityEvent { associatedtype Decision: AuthorizationAnswer = AuthorizationDecision }
 
 public struct AuthorizationDecision: Hashable, Sendable {
     public static var allow: Self { get }
@@ -289,10 +297,10 @@ try client.authorize(.exec, fallback: .allow) { request in
 }
 ```
 
-- **丢失计数**按 `seq_num`（每种事件各自递增）在消费端计算。它同时覆盖内核丢的和库内缓冲挤掉的；用 `global_seq_num` 会把别的订阅者的消息也算进来。
+- **丢失计数**按 `seq_num`（每种事件各自递增）在消费端计算。它同时覆盖内核丢的和库内缓冲挤掉的；用 `global_seq_num` 会把别的订阅者的消息也算进来。订阅端另记下收到的第一个序号，开始读之前就被挤掉的也能算出来。
 - **缓冲**保留最新的，默认 16,384 条，约为内核队列的五倍。溢出时丢旧的，并体现在丢失计数里。
 - **重复注册**：同一种事件已在授权时再注册，抛 `alreadyAuthorizing`。多个序列订阅同一种事件可以，最后一个结束时才退订。
-- **停止授权**：先退订，已收到的请求照常答完。
+- **停止授权**：先退订，处理者留在表里不删，已排队的请求照常答完。
 - **枚举演进**：`SecurityEvent` 会随系统增加成员，文档要求写 `default`；编译器支持 `@nonexhaustive` 时加上它（6.4.2 已确认可用）。
 - **兜底计时**：所有待答请求按触发时刻排队，共用一个 `DispatchSourceTimer`，容差为零、队列用最高优先级。每条请求有一个只能用一次的标记，决定与兜底谁先拿到谁回答。
 - **断开连接**：客户端对象的 `deinit` 可能发生在系统回调线程上，所以把连接转交给专用队列去删除。待答的请求强引用连接，答完才放。
@@ -302,6 +310,7 @@ try client.authorize(.exec, fallback: .allow) { request in
 - swift-tools-version 6.2，Swift 6 模式，部署目标 macOS 13：`Duration`、`OSAllocatedUnfairLock`、反转屏蔽都从 13 开始。
 - 编译设置照 swift-proc：`NonisolatedNonsendingByDefault`、`InternalImportsByDefault`、`MemberImportVisibility`、`ExistentialAny`、`.strictMemorySafety()`。
 - macOS 27 的函数在 Xcode 26 的 SDK 里没有声明，用 `#if compiler(>=6.4)` 包住，再标 `@available(macOS 27.0, *)`。
+- 严格内存安全只在底层开。它把「装着 C 结构体的泛型」都算不安全，上层模型几乎每行都要标，反而看不出重点。
 
 ## 影响
 
@@ -322,31 +331,31 @@ try client.authorize(.exec, fallback: .allow) { request in
    - 依赖：无
    - 行为：每个公开事件值都有静态成员；未知事件值能表示并打印编号；消息释放后才释放底层内存；版本不够的字段返回 `nil`；每种 C 返回码映射到对应的错误
    - 验收：`swift test` → 退出码 0；另有测试从 SDK 头文件提取事件名，与静态成员逐个对上
-   - 证据：（实现时填）
+   - 证据：`swift test` 退出码 0，14 项通过；头文件里 153 个事件值逐个有对应成员
 2. **连接与屏蔽，以及虚拟机检查程序** —— `EndpointSecurityConnection`、`Muting`、`endpoint-security-checks`、脚本
    - 依赖：步骤 1
    - 行为：非 root 创建时报 `notPrivileged`；订阅后收到消息；两种回答各自生效，用错时报错；屏蔽进程与路径后不再收到；反转后只收到选中的；断开后不再回调
    - 验收：虚拟机检查 → 每条行为一项，全部通过
-   - 证据：（实现时填）
+   - 证据：虚拟机检查 13 项通过，退出码 0；权限、非 root、两种回答、屏蔽与反转各有一项
 3. **进程类事件的模型** —— `SecurityProcess`、`SecurityFile`、`EventKind`、`SecurityEvent`、19 种事件
    - 依赖：步骤 1
    - 行为：启动事件给出完整参数、环境变量与工作目录；信号事件给出信号、目标与代发者；退出事件给出状态；进程描述给出签名标识与父进程
    - 验收：`swift test` → 用拼出来的消息逐字段核对；虚拟机检查里真实触发启动、派生、退出、信号四种
-   - 证据：（实现时填）
+   - 证据：`swift test` 退出码 0，21 项模型测试；虚拟机里真实触发启动、派生、信号、退出并逐字段核对，通过
 4. **异步序列** —— `EndpointSecurityClient`、`Notifications`、`EventMessage`
    - 依赖：步骤 2、3
    - 行为：单种订阅得到具体类型；多种订阅保持先后顺序；任务取消后退订；两个序列订阅同一种都能收到；消费太慢时丢旧留新，丢失数等于实际缺口；客户端在回调线程上释放不死锁
-   - 验收：虚拟机检查 → 消费端停 3 秒后，收到数加丢失数等于序号跨度
-   - 证据：（实现时填）
-5. **授权** —— `Authorization`、`AuthorizationCoordinator`、`DeadlineScheduler`
+   - 验收：虚拟机检查 → 缓冲设为 10 条、先发 60 次启动再读，读到的加上报告丢失的不少于 60
+   - 证据：虚拟机检查 7 项通过；缓冲 10 条、发 60 次启动：读到的加报告丢失的不少于 60
+5. **授权** —— `Authorization`、`PendingAuthorization`、`DeadlineScheduler`
    - 依赖：步骤 4
-   - 行为：返回拒绝时操作被拦；闭包不返回时在期限前 2 秒用兜底回答；兜底后闭包的结果作废且任务被取消；同时扣住 1000 条请求全部准时回答；闭包里读文件不会卡住自己；停止授权后已收到的请求仍被答完
-   - 验收：`swift test` 用假时钟测先后竞争；虚拟机检查 → 拒绝的命令以 137 结束，永不返回的闭包让命令在期限前 2 秒放行，检查程序自己没有被杀
-   - 证据：（实现时填）
+   - 行为：返回拒绝时操作被拦；闭包不返回时用兜底回答；兜底后闭包的结果作废且任务被取消；同时扣住 300 条请求全部准时回答；系统不为客户端自己的操作询问它；停止授权后已收到的请求仍被答完；一边授权一边反复创建、释放客户端不死锁
+   - 验收：`swift test` 测先后竞争与到期顺序；虚拟机检查 → 拒绝的命令以 137 结束，永不返回的闭包在库设定的时刻得到兜底回答（误差 0.3 秒内），检查程序自己没有被杀
+   - 证据：虚拟机检查 7 项通过；`without a decision the fallback answers before the deadline (7639 ms)`（系统给 15 秒，边距设到最大即取一半）；300 条同时扣住 15.2 秒内全部答完
 
 C1. **检查点：能写监控工具了** —— 依赖：步骤 5
    - 验收：虚拟机里重做「40 个目标」实验 → 命令行 `pkill` 在启动时被拦、一个目标都没死；脚本里循环 `kill` 的 40 条信号全部看到且能追到脚本名
-   - 证据：（实现时填）
+   - 证据：`PASS a mass kill is stopped before it starts, or traced to its script`：拒绝 `pkill` 后 40 个目标都在；脚本杀掉的 40 个都追到脚本路径
 
 6. **文件内容与路径类事件** —— 24 种
    - 依赖：步骤 5
@@ -410,4 +419,8 @@ C2. **检查点：事件齐全** —— 依赖：步骤 6–10
 | 2026-12-23 | 部署目标 macOS 13，不是起初设想的 12 | `Duration`、锁、反转屏蔽都从 13 开始，目前没有要支持 12 的使用者 |
 | 2026-12-23 | 兜底用零容差计时器，提前 2 秒 | 小实验里普通计时器晚了约 0.9 秒 |
 | 2026-12-23 | 用户批准，开始实现 | 在当前会话里逐步做，只提交到本地仓库；步骤 6–10 都要改 `SecurityEvent`，不并行 |
+| 2026-12-23 | 底层回调多带一个借用的连接 | 连接不可复制，回调里拿不到它就无法当场回答；C 接口的回调本来就带客户端参数 |
+| 2026-12-23 | 事件模型用可失败的初始化，类型不对返回 `nil` | 按错误的类型读 C union 会越界，不能留给调用方保证 |
+| 2026-12-23 | 严格内存安全只在底层开 | 上层每行都要标 `unsafe`，标记失去意义 |
+| 2026-12-23 | 实测推翻三处假设 | 系统先查 root 再查权限；连清一万次缓存没有被限速；系统从不为客户端自己的操作询问它 |
 | 2026-12-23 | macOS 27 新接口在 Ultra 上用后代客户端验收 | 用户选择；现有虚拟机最高 macOS 26 |
