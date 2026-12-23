@@ -21,23 +21,58 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
     /// `nil` for a connection that is only lent to a handler.
     private let gate: HandlerGate?
 
+    /// Which processes a connection watches.
+    public struct Scope: Hashable, Sendable {
+        fileprivate enum Storage: Hashable {
+            case system
+            case descendants
+        }
+
+        fileprivate var storage: Storage
+
+        /// All processes.
+        public static var system: Scope {
+            Scope(storage: .system)
+        }
+
+        #if compiler(>=6.4) // The function first appears in the macOS 27 SDK.
+        /// The processes this one has started, and the ones they start, and so
+        /// on.
+        ///
+        /// Such a connection needs the entitlement but neither root nor Full
+        /// Disk Access. It also reports what this process itself does, but
+        /// never asks about that. Unless this process is root, neither it nor
+        /// its descendants can run programs that change the user, such as
+        /// `sudo`: the system kills them at the launch.
+        ///
+        /// The corresponding C function is `es_new_descendants_client`.
+        @available(macOS 27.0, *)
+        public static var descendants: Scope {
+            Scope(storage: .descendants)
+        }
+        #endif
+    }
+
     /// Connects to Endpoint Security.
     ///
-    /// - Parameter handler: Receives every message, one at a time and in
-    ///   order, together with the connection, to answer right away. The kernel
-    ///   queues only a few thousand messages and drops further ones, so return
-    ///   quickly and do the work elsewhere. An authorization request may be
-    ///   answered after the handler returned, through the connection this
-    ///   initializer creates, but it must be answered before
-    ///   ``Message/deadline``.
+    /// - Parameters:
+    ///   - scope: Which processes to watch.
+    ///   - handler: Receives every message, one at a time and in order,
+    ///     together with the connection, to answer right away. The kernel
+    ///     queues only a few thousand messages and drops further ones, so
+    ///     return quickly and do the work elsewhere. An authorization request
+    ///     may be answered after the handler returned, through the connection
+    ///     this initializer creates, but it must be answered before
+    ///     ``Message/deadline``.
     ///
-    /// The corresponding C function is `es_new_client`.
+    /// The corresponding C functions are `es_new_client` and
+    /// `es_new_descendants_client`.
     public init(
+        scope: Scope = .system,
         handler: @escaping @Sendable (borrowing EndpointSecurityConnection, Message) -> Void
     ) throws(EndpointSecurityError) {
         let gate = HandlerGate()
-        var client: OpaquePointer?
-        let result = unsafe es_new_client(&client) { client, message in
+        let block: es_handler_block_t = { client, message in
             gate.enter {
                 // Lends the handler the client it was called for. The handler
                 // cannot keep a borrowed connection, so this one cannot
@@ -46,11 +81,25 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
                 unsafe handler(connection, Message(retaining: message))
             }
         }
-        if let error = EndpointSecurityError(result, functionName: "es_new_client") {
+        var client: OpaquePointer?
+        var result = ES_NEW_CLIENT_RESULT_ERR_INVALID_ARGUMENT
+        var functionName = "es_new_client"
+        switch scope.storage {
+        case .system:
+            result = unsafe es_new_client(&client, block)
+        case .descendants:
+            functionName = "es_new_descendants_client"
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *) {
+                result = unsafe es_new_descendants_client(&client, block)
+            }
+            #endif
+        }
+        if let error = EndpointSecurityError(result, functionName: functionName) {
             throw error
         }
         guard let client = unsafe client else {
-            throw EndpointSecurityError(code: .operationFailed, functionName: "es_new_client")
+            throw EndpointSecurityError(code: .operationFailed, functionName: functionName)
         }
         unsafe self.client = client
         self.gate = gate

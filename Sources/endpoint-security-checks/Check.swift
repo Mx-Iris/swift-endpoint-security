@@ -20,6 +20,8 @@ struct Check: Sendable {
         /// Root without the entitlement. The system asks for root first, so an
         /// ordinary user would not learn that the entitlement is missing.
         case unentitled
+        /// Entitled, an ordinary user, on macOS 27 or later.
+        case descendants
     }
 
     var name: String

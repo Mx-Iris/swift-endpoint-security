@@ -1,6 +1,7 @@
 public import Darwin
 internal import EndpointSecurity
 public import System
+public import XPC
 
 /// A process starts running a program, through `execve` or `posix_spawn`.
 ///
@@ -138,6 +139,17 @@ public struct ExecEvent: AuthorizableEvent {
         }
         return event.read { $0.pointee.image_cpusubtype }
     }
+
+    #if compiler(>=6.4) // The function first appears in the macOS 27 SDK.
+    /// The entitlements of the program as an XPC dictionary, or `nil` when it
+    /// has none.
+    ///
+    /// The corresponding C function is `es_exec_entitlements`.
+    @available(macOS 27.0, *)
+    public var entitlements: xpc_object_t? {
+        event.read { es_exec_entitlements($0) }
+    }
+    #endif
 }
 
 /// A file descriptor a program inherits.

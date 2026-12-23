@@ -20,7 +20,9 @@ let processInformationCore: Target.Dependency = .product(name: "ProcessInformati
 let package = Package(
     name: "swift-endpoint-security",
     platforms: [
-        .macOS(.v13),
+        // 13.3 rather than 13.0: with an older deployment target Swift 6.3 and
+        // 6.4 crash on Objective-C protocol types such as `xpc_object_t`.
+        .macOS("13.3"),
     ],
     products: [
         .library(name: "EndpointSecurityCore", targets: ["EndpointSecurityCore"]),

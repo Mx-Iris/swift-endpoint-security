@@ -2,24 +2,25 @@ import Darwin
 
 /// Runs the checks that suit the process and prints one line for each.
 ///
-///     endpoint-security-checks <root|ordinaryUser|unentitled> [<part of a name>]
+///     endpoint-security-checks <root|ordinaryUser|unentitled|descendants> [<part of a name>]
 ///
 /// Authorization stops other processes until this program answers, so the
-/// program refuses to run outside a virtual machine.
+/// program refuses to run outside a virtual machine. The exception are the
+/// checks of `descendants`, whose clients only see this program's children.
 @main
 struct EndpointSecurityChecks {
     static let checks = connectionChecks + notificationChecks + authorizationChecks
-        + eventScenarioChecks
+        + eventScenarioChecks + descendantChecks
 
     static func main() async {
         setvbuf(stdout, nil, _IOLBF, 0)
-        guard isInVirtualMachine else {
-            print("refusing to run outside a virtual machine")
-            exit(2)
-        }
         let arguments = CommandLine.arguments.dropFirst()
         guard let requirement = arguments.first.flatMap(Check.Requirement.init(rawValue:)) else {
-            print("usage: endpoint-security-checks <root|ordinaryUser|unentitled> [<part of a name>]")
+            print("usage: endpoint-security-checks <root|ordinaryUser|unentitled|descendants> [<part of a name>]")
+            exit(2)
+        }
+        guard requirement == .descendants || isInVirtualMachine else {
+            print("refusing to run outside a virtual machine")
             exit(2)
         }
         let filter = arguments.dropFirst().first

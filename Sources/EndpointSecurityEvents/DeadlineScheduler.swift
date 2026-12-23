@@ -16,13 +16,11 @@ final class DeadlineScheduler: Sendable {
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    // The concrete class: storing `any DispatchSourceTimer` crashes the
-    // compiler when the deployment target is older than macOS 13.3.
-    private let timer: DispatchSource
+    private let timer: any DispatchSourceTimer
 
     init() {
         let queue = DispatchQueue(label: "EndpointSecurityClient.deadlines", qos: .userInteractive)
-        timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue) as! DispatchSource
+        timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
         timer.setEventHandler { [weak self] in
             self?.runDueActions()
         }
@@ -67,7 +65,7 @@ final class DeadlineScheduler: Sendable {
             return
         }
         state.timerTime = time
-        (timer as any DispatchSourceTimer).schedule(
+        timer.schedule(
             deadline: DispatchTime(uptimeNanoseconds: time.nanoseconds), leeway: .nanoseconds(0)
         )
     }

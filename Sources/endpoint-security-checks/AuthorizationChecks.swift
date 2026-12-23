@@ -42,6 +42,19 @@ let authorizationChecks: [Check] = [
         )
         try expectEqual(target.wait(), .killed(signal: SIGTERM), "the target")
     },
+    Check(name: "an open can be allowed for reading only") {
+        let path = "/private/tmp/endpoint-security-checks-read-only-\(getpid())"
+        close(open(path, O_CREAT | O_WRONLY, 0o600))
+        defer { unlink(path) }
+        let client = try EndpointSecurityClient()
+        try client.authorize(.open, fallback: .allow) { request in
+            request.event.file.path.string == path ? .allow(only: .read) : .allow(cachesResult: true)
+        }
+        try expectEqual(ChildProcess("/bin/cat", path).wait(), .exited(status: 0), "reading")
+        try expect(
+            ChildProcess("/bin/sh", "-c", "echo text >> \(path)").wait() != .exited(status: 0), "writing was allowed"
+        )
+    },
     Check(name: "the system does not ask a client about its own process") {
         // Handlers rely on this: they may open files and send signals while
         // they decide about those.

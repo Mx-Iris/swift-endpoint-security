@@ -90,13 +90,19 @@ public final class EndpointSecurityClient: Sendable {
     /// Connects to Endpoint Security. Nothing is delivered before the first
     /// subscription.
     ///
+    /// - Parameters:
+    ///   - scope: Which processes to watch.
+    ///   - configuration: How the client behaves.
     /// - Throws: ``EndpointSecurityError``. Its code tells apart what is
     ///   missing: root, the entitlement, or Full Disk Access.
     ///
-    /// The corresponding C function is `es_new_client`.
-    public init(configuration: Configuration = .default) throws(EndpointSecurityError) {
+    /// The corresponding C functions are `es_new_client` and
+    /// `es_new_descendants_client`.
+    public init(
+        scope: EndpointSecurityConnection.Scope = .system, configuration: Configuration = .default
+    ) throws(EndpointSecurityError) {
         let router = MessageRouter()
-        let connection = try EndpointSecurityConnection { _, message in
+        let connection = try EndpointSecurityConnection(scope: scope) { _, message in
             router.route(message)
         }
         if configuration.mutesCurrentProcess {
@@ -132,6 +138,34 @@ public final class EndpointSecurityClient: Sendable {
         return try body(box.takeUnretainedValue().connection)
     }
 }
+
+#if compiler(>=6.4) // The function first appears in the macOS 27 SDK.
+extension EndpointSecurityClient {
+    /// Waits until the sequences have received everything that has happened
+    /// before this call.
+    ///
+    /// Afterwards those events are in the buffers of the sequences, not
+    /// necessarily read. Useful after doing something oneself, to know that a
+    /// missing event will not come any more.
+    ///
+    /// The corresponding C function is `es_sync_client`.
+    @available(macOS 27.0, *)
+    public func synchronize() async throws(EndpointSecurityError) {
+        let result: Result<Void, EndpointSecurityError> = await withCheckedContinuation { continuation in
+            withConnection { connection in
+                do throws(EndpointSecurityError) {
+                    try connection.synchronize {
+                        continuation.resume(returning: .success(()))
+                    }
+                } catch {
+                    continuation.resume(returning: .failure(error))
+                }
+            }
+        }
+        try result.get()
+    }
+}
+#endif
 
 // MARK: - Watching
 
