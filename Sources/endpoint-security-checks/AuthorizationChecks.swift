@@ -35,6 +35,56 @@ private func expectedFallback(for message: Message) -> ContinuousClock.Instant {
     return .now + MachAbsoluteTime(rawValue: deadline.rawValue - now.rawValue).duration / 2
 }
 
+/// Takes until `gate` opens to go away.
+private final class SlowToRelease: Sendable {
+    private let gate: DispatchSemaphore
+
+    init(gate: DispatchSemaphore) {
+        self.gate = gate
+    }
+
+    deinit {
+        gate.wait()
+    }
+}
+
+/// The system asks about connections to services since macOS 27.
+let serviceAuthorizationChecks: [Check] = {
+    #if compiler(>=6.4)
+    if #available(macOS 27.0, *) {
+        return [
+            Check(name: "a connection to a service can be decided") {
+                let client = try EndpointSecurityClient()
+                let connections = try client.notifications(of: .xpcConnect)
+                let service = "com.apple.system.opendirectoryd.api"
+                try client.authorize(.xpcConnect, fallback: .allow) { request in
+                    request.event.serviceName == service && request.process.executable.path == "/usr/bin/dscl" ? .deny : .allow
+                }
+                let child = try ChildProcess("/usr/bin/dscl", ".", "-read", "/Users/root", "UniqueID")
+                let message = try await first(in: connections, "the connection") {
+                    $0.process.processIdentifier.rawValue == child.identifier && $0.event.serviceName == service
+                }
+                try expect(message.isDenied, "the connection is reported as made")
+                try expect(child.wait() != .exited(status: 0), "the program got its answer without the connection")
+            },
+        ]
+    }
+    if #available(macOS 14.0, *) {
+        return [
+            Check(name: "deciding about something the system does not ask about fails, and can be tried again") {
+                let client = try EndpointSecurityClient()
+                for _ in 0 ..< 2 {
+                    try expectError(.unsupportedEventType) {
+                        try client.authorize(.xpcConnect, fallback: .allow) { _ in .allow }
+                    }
+                }
+            },
+        ]
+    }
+    #endif
+    return []
+}()
+
 let authorizationChecks: [Check] = [
     Check(name: "the handler decides about each launch by its arguments") {
         let client = try EndpointSecurityClient()
@@ -105,20 +155,30 @@ let authorizationChecks: [Check] = [
         try expectEqual(target.wait(), .killed(signal: SIGUSR1), "the target")
         try expect(!wasAsked.withValue { $0 }, "the client was asked")
     },
-    Check(name: "deciding about something the system does not ask about fails, and can be tried again") {
-        #if compiler(>=6.4)
-        if #available(macOS 27.0, *) {
-            return
-        }
-        if #available(macOS 14.0, *) {
+    Check(name: "a handler that is slow to be released does not keep other clients connected") {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        do {
             let client = try EndpointSecurityClient()
-            for _ in 0 ..< 2 {
-                try expectError(.unsupportedEventType) {
-                    try client.authorize(.xpcConnect, fallback: .allow) { _ in .allow }
-                }
-            }
+            let captured = SlowToRelease(gate: gate)
+            try client.authorize(.signal, fallback: .allow) { _ in withExtendedLifetime(captured) { .allow } }
         }
-        #endif
+        do {
+            let other = try EndpointSecurityClient()
+            try other.authorize(.exec, fallback: .allow) { _ in .allow }
+        }
+        // A client that has gone away but is still connected leaves this
+        // launch without an answer, and the system would kill this program.
+        let hasFinished = LockedValue(false)
+        let launch = ThreadBody {
+            _ = try? ChildProcess("/usr/bin/true").wait()
+            hasFinished.withValue { $0 = true }
+        }
+        launch.start()
+        for _ in 0 ..< 200 where !hasFinished.withValue({ $0 }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try expect(hasFinished.withValue { $0 }, "a launch still waits for a client that is gone")
     },
     Check(name: "a kind can only be decided once at a time, and again after stopping") {
         let client = try EndpointSecurityClient()

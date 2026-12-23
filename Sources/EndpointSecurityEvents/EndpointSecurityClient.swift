@@ -37,10 +37,13 @@ public final class EndpointSecurityClient: Sendable {
         /// Whether notifications leave out what the client's own process does.
         ///
         /// Without this, a reader that writes down what it reads sees its own
-        /// writes and never comes to an end. Authorization is not affected:
-        /// the system never asks a client about its own process. It does ask
-        /// about other processes that work for it, so a handler that waits for
-        /// a child or a service can still end up waiting for itself.
+        /// writes and never comes to an end.
+        ///
+        /// The system never asks a client about what its own process does, with
+        /// or without this. It does ask about other processes that work for it,
+        /// so a handler that waits for a child or a service can still end up
+        /// waiting for itself. Muting also covers what a service submits on
+        /// behalf of this process, such as a signal that `launchd` sends for it.
         ///
         /// This mutes the process, so inverting ``MutingDimension/process`` in
         /// ``EndpointSecurityClient/withConnection(_:)`` selects it instead.
@@ -51,7 +54,8 @@ public final class EndpointSecurityClient: Sendable {
         /// than half of the time that is left when the request arrives.
         ///
         /// Missing the deadline is worse than a premature fallback: the system
-        /// kills the client.
+        /// kills the client. That is what a margin of almost nothing leads to,
+        /// because the answer itself takes time.
         public var answerMargin: Duration
 
         /// Creates a configuration.
@@ -89,7 +93,12 @@ public final class EndpointSecurityClient: Sendable {
     /// Only used while holding ``subscriptionLock``.
     private nonisolated(unsafe) var fallbacks: [EventType: AuthorizationResponse] = [:]
 
-    private static let disposalQueue = DispatchQueue(label: "EndpointSecurityClient.disposal")
+    /// Disconnects clients. That releases their handlers, and with them whatever
+    /// the handlers captured. If that blocks, other clients must still be
+    /// disconnected: one that is gone but connected answers no request.
+    private static let disposalQueue = DispatchQueue(
+        label: "EndpointSecurityClient.disposal", attributes: .concurrent
+    )
 
     /// Cancels tasks, which runs code of the library's clients that may block.
     private static let cancellationQueue = DispatchQueue(
@@ -298,6 +307,13 @@ extension EndpointSecurityClient {
     /// The client keeps `decide` until ``stopAuthorizing(_:)``. When `decide`
     /// refers to the client strongly, the client stays alive until then.
     ///
+    /// The kernel queues only a few thousand messages for a client, of all kinds
+    /// together. Once the queue is full it drops requests as well, and the
+    /// operations go ahead without asking `decide` and without regard to
+    /// `fallback`. A gap in ``Message/sequenceNumber`` shows it. Watch busy kinds
+    /// with a client of their own, and since macOS 27 use
+    /// `setDeadlineMissMode(.deny)` of the connection to stop such operations.
+    ///
     /// - Parameters:
     ///   - kind: The kind. Only events that can be authorized compile.
     ///   - fallback: The answer when `decide` takes too long; see
@@ -423,8 +439,9 @@ extension EndpointSecurityClient {
 
     private func respond(to message: Message, with response: AuthorizationResponse) {
         withConnection { connection in
-            // An answer can only fail when the system has stopped waiting for
-            // it, and then there is nobody left to tell.
+            // An answer fails when the system has stopped waiting for it, and
+            // then there is nobody left to tell, or when Endpoint Security
+            // itself fails, and then another attempt would not fare better.
             switch response.content {
             case .decision(let isAllowed):
                 try? connection.respond(to: message, allowing: isAllowed, cachesResult: response.cachesResult)

@@ -118,6 +118,9 @@ let eventScenarioChecks: [Check] = [
         var primary: Int32 = 0
         var secondary: Int32 = 0
         openpty(&primary, &secondary, nil, nil, nil)
+        var terminal = stat()
+        fstat(primary, &terminal)
+        let terminalDevice = terminal.st_rdev
         close(secondary)
         close(primary)
         // Sets the clock to the time it shows already.
@@ -132,8 +135,8 @@ let eventScenarioChecks: [Check] = [
         let events = try await recording.finish()
         events.expect("uipc_bind") { if case .unixDomainSocketBind(let event) = $0 { event.directory.path.string == directory.path && event.name == "socket" } else { false } }
         events.expect("uipc_connect") { if case .unixDomainSocketConnect(let event) = $0 { event.file.path.string == path && event.domain == AF_UNIX && event.type == SOCK_STREAM } else { false } }
-        events.expect("pty_grant") { if case .pseudoTerminalGrant = $0 { true } else { false } }
-        events.expect("pty_close") { if case .pseudoTerminalClose = $0 { true } else { false } }
+        events.expect("pty_grant") { if case .pseudoTerminalGrant(let event) = $0 { event.device == terminalDevice } else { false } }
+        events.expect("pty_close") { if case .pseudoTerminalClose(let event) = $0 { event.device == terminalDevice } else { false } }
         events.expect("settime") { if case .setTime = $0 { true } else { false } }
         events.expect("xpc_connect") { if case .xpcConnect(let event) = $0 { !event.serviceName.isEmpty } else { false } }
         events.expect("iokit_open") { if case .ioKitOpen(let event) = $0 { event.userClientClass == "RootDomainUserClient" } else { false } }
@@ -186,14 +189,16 @@ let eventScenarioChecks: [Check] = [
         try ChildProcess("/usr/bin/pwpolicy", "-u", user, "-enableuser").wait()
         removeRecords()
         let events = try await recording.finish()
+        // The UUID that every Mac gives to root.
+        let rootUUID: [UInt8] = [0xFF, 0xFF, 0xEE, 0xEE, 0xDD, 0xDD, 0xCC, 0xCC, 0xBB, 0xBB, 0xAA, 0xAA, 0, 0, 0, 0]
         events.expect("od_create_group") { if case .openDirectoryCreateGroup(let event) = $0 { event.groupName == group && event.errorCode == 0 && event.nodeName == "/Local/Default" } else { false } }
         events.expect("od_create_user") { if case .openDirectoryCreateUser(let event) = $0 { event.userName == user && event.instigatorAuditToken != nil } else { false } }
         events.expect("od_attribute_set") { if case .openDirectoryAttributeSet(let event) = $0 { event.recordName == user && event.attributeName.hasSuffix("RealName") && event.attributeValues == ["First"] && event.recordType == .user } else { false } }
         events.expect("od_attribute_value_add") { if case .openDirectoryAttributeValueAdd(let event) = $0 { event.recordName == user && event.attributeValue == "Second" } else { false } }
         events.expect("od_attribute_value_remove") { if case .openDirectoryAttributeValueRemove(let event) = $0 { event.recordName == user && event.attributeValue == "Second" } else { false } }
         events.expect("od_modify_password") { if case .openDirectoryModifyPassword(let event) = $0 { event.accountName == user && event.accountType == .user } else { false } }
-        events.expect("od_group_add") { if case .openDirectoryGroupAdd(let event) = $0 { event.groupName == group } else { false } }
-        events.expect("od_group_remove") { if case .openDirectoryGroupRemove(let event) = $0 { event.groupName == group } else { false } }
+        events.expect("od_group_add") { if case .openDirectoryGroupAdd(let event) = $0 { event.groupName == group && event.member == .userUUID(rootUUID) } else { false } }
+        events.expect("od_group_remove") { if case .openDirectoryGroupRemove(let event) = $0 { event.groupName == group && event.member == .userUUID(rootUUID) } else { false } }
         events.expect("od_disable_user") { if case .openDirectoryDisableUser(let event) = $0 { event.userName == user } else { false } }
         events.expect("od_enable_user") { if case .openDirectoryEnableUser(let event) = $0 { event.userName == user } else { false } }
         events.expect("od_delete_user") { if case .openDirectoryDeleteUser(let event) = $0 { event.userName == user } else { false } }

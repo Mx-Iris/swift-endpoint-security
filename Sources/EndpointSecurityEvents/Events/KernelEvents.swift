@@ -119,7 +119,7 @@ public struct PseudoTerminalGrantEvent: EndpointSecurityEvent {
         self.event = event
     }
 
-    /// The device number.
+    /// The device number of the primary side.
     ///
     /// The corresponding C field is `dev`.
     public var device: dev_t {
@@ -140,7 +140,7 @@ public struct PseudoTerminalCloseEvent: EndpointSecurityEvent {
         self.event = event
     }
 
-    /// The device number.
+    /// The device number of the primary side.
     ///
     /// The corresponding C field is `dev`.
     public var device: dev_t {

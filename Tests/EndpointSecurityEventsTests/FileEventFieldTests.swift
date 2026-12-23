@@ -20,18 +20,18 @@ struct FileEventFieldTests {
         #expect(event.file.path == "/file/2")
     }
 
-    @Test
-    func close() throws {
+    @Test(arguments: [true, false])
+    func close(isModified: Bool) throws {
         let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_CLOSE)
         message.configure {
-            $0.event.close.modified = true
+            $0.event.close.modified = isModified
             $0.event.close.target = message.file(path: "/target/2")
-            $0.event.close.was_mapped_writable = true
+            $0.event.close.was_mapped_writable = !isModified
         }
         let event = try #require(CloseEvent(message.message))
-        #expect(event.isModified == true)
+        #expect(event.isModified == isModified)
         #expect(event.target.path == "/target/2")
-        #expect(event.wasMappedWritable == true)
+        #expect(event.wasMappedWritable == !isModified)
     }
 
     @Test

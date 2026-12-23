@@ -53,14 +53,14 @@ struct SecurityProcessTests {
         #expect(process.terminal?.path == "/dev/ttys001")
     }
 
-    @Test("the code signature is described")
-    func codeSignature() throws {
+    @Test("the code signature is described", arguments: [true, false])
+    func codeSignature(isPlatformBinary: Bool) throws {
         let process = try makeProcess { message, process in
             process.signing_id = message.string("com.example.tool")
             process.team_id = message.string("ABCDE12345")
             process.codesigning_flags = 0x2001_0001
-            process.is_platform_binary = true
-            process.is_es_client = true
+            process.is_platform_binary = isPlatformBinary
+            process.is_es_client = !isPlatformBinary
             process.cdhash.0 = 0xAB
             process.cdhash.19 = 0xCD
             process.cs_validation_category = ES_CS_VALIDATION_CATEGORY_DEVELOPER_ID
@@ -71,8 +71,8 @@ struct SecurityProcessTests {
         #expect(process.signingIdentifier == "com.example.tool")
         #expect(process.teamIdentifier == "ABCDE12345")
         #expect(process.codeSigningFlags == [.valid, .hardenedRuntime, .signed])
-        #expect(process.isPlatformBinary)
-        #expect(process.isEndpointSecurityClient)
+        #expect(process.isPlatformBinary == isPlatformBinary)
+        #expect(process.isEndpointSecurityClient == !isPlatformBinary)
         #expect(process.codeDirectoryHash.count == 20)
         #expect(process.codeDirectoryHash.first == 0xAB)
         #expect(process.codeDirectoryHash.last == 0xCD)

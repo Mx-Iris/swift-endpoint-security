@@ -197,12 +197,12 @@ extension EndpointSecurityConnection {
         }
         let earlierTypes = try Set(subscriptions())
         let rawTypes = types.map(\.rawValue)
-        if let error = unsafe EndpointSecurityError(
-            es_subscribe(client, rawTypes, UInt32(rawTypes.count)), functionName: "es_subscribe"
-        ) {
-            throw error
-        }
         do throws(EndpointSecurityError) {
+            if let error = unsafe EndpointSecurityError(
+                es_subscribe(client, rawTypes, UInt32(rawTypes.count)), functionName: "es_subscribe"
+            ) {
+                throw error
+            }
             guard try Set(subscriptions()).isSuperset(of: types) else {
                 throw EndpointSecurityError(code: .unsupportedEventType, functionName: "es_subscribe")
             }

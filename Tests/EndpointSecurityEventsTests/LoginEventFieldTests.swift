@@ -64,31 +64,31 @@ struct LoginEventFieldTests {
         #expect(event.graphicalSessionIdentifier == 14)
     }
 
-    @Test
-    func screenSharingAttach() throws {
+    @Test(arguments: [true, false])
+    func screenSharingAttach(isSuccessful: Bool) throws {
         let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_SCREENSHARING_ATTACH)
         let body = message.allocate(es_event_screensharing_attach_t.self)
         message.configure {
-            body.pointee.success = true
+            body.pointee.success = isSuccessful
             body.pointee.source_address_type = es_address_type_t(rawValue: 1)
             body.pointee.source_address = message.string("/sourceAddress/3")
             body.pointee.viewer_appleid = message.string("/viewerAppleAccount/4")
             body.pointee.authentication_type = message.string("/authenticationType/5")
             body.pointee.authentication_username = message.string("/authenticationUserName/6")
             body.pointee.session_username = message.string("/sessionUserName/7")
-            body.pointee.existing_session = true
+            body.pointee.existing_session = !isSuccessful
             body.pointee.graphical_session_id = 63
             $0.event.screensharing_attach = body
         }
         let event = try #require(ScreenSharingAttachEvent(message.message))
-        #expect(event.isSuccessful == true)
+        #expect(event.isSuccessful == isSuccessful)
         #expect(event.sourceAddressType.rawValue == 1)
         #expect(event.sourceAddress == "/sourceAddress/3")
         #expect(event.viewerAppleAccount == "/viewerAppleAccount/4")
         #expect(event.authenticationType == "/authenticationType/5")
         #expect(event.authenticationUserName == "/authenticationUserName/6")
         #expect(event.sessionUserName == "/sessionUserName/7")
-        #expect(event.isExistingSession == true)
+        #expect(event.isExistingSession == !isSuccessful)
         #expect(event.graphicalSessionIdentifier == 63)
     }
 
@@ -115,7 +115,7 @@ struct LoginEventFieldTests {
         let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_OPENSSH_LOGIN)
         let body = message.allocate(es_event_openssh_login_t.self)
         message.configure {
-            body.pointee.success = true
+            body.pointee.success = false
             body.pointee.result_type = es_openssh_login_result_type_t(rawValue: 1)
             body.pointee.source_address_type = es_address_type_t(rawValue: 2)
             body.pointee.source_address = message.string("/sourceAddress/4")
@@ -125,7 +125,7 @@ struct LoginEventFieldTests {
             $0.event.openssh_login = body
         }
         let event = try #require(OpenSSHLoginEvent(message.message))
-        #expect(event.isSuccessful == true)
+        #expect(event.isSuccessful == false)
         #expect(event.result.rawValue == 1)
         #expect(event.sourceAddressType.rawValue == 2)
         #expect(event.sourceAddress == "/sourceAddress/4")
@@ -156,7 +156,7 @@ struct LoginEventFieldTests {
         let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_LOGIN_LOGIN)
         let body = message.allocate(es_event_login_login_t.self)
         message.configure {
-            body.pointee.success = true
+            body.pointee.success = false
             body.pointee.failure_message = message.string("/failureMessage/2")
             body.pointee.username = message.string("/userName/3")
             body.pointee.has_uid = true
@@ -164,7 +164,7 @@ struct LoginEventFieldTests {
             $0.event.login_login = body
         }
         let event = try #require(LoginLoginEvent(message.message))
-        #expect(event.isSuccessful == true)
+        #expect(event.isSuccessful == false)
         #expect(event.failureMessage == "/failureMessage/2")
         #expect(event.userName == "/userName/3")
         #expect(event.userIdentifier?.rawValue == 77)
@@ -189,7 +189,7 @@ struct LoginEventFieldTests {
         let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_SU)
         let body = message.allocate(es_event_su_t.self)
         message.configure {
-            body.pointee.success = true
+            body.pointee.success = false
             body.pointee.failure_message = message.string("/failureMessage/2")
             body.pointee.from_uid = 21
             body.pointee.from_username = message.string("/originalUserName/4")
@@ -211,7 +211,7 @@ struct LoginEventFieldTests {
             $0.event.su = body
         }
         let event = try #require(SuEvent(message.message))
-        #expect(event.isSuccessful == true)
+        #expect(event.isSuccessful == false)
         #expect(event.failureMessage == "/failureMessage/2")
         #expect(event.originalUserIdentifier.rawValue == 21)
         #expect(event.originalUserName == "/originalUserName/4")
@@ -227,7 +227,7 @@ struct LoginEventFieldTests {
         let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_SUDO)
         let body = message.allocate(es_event_sudo_t.self)
         message.configure {
-            body.pointee.success = true
+            body.pointee.success = false
             let rejection = message.allocate(es_sudo_reject_info_t.self)
             rejection.pointee.plugin_name = message.string("sudoers")
             rejection.pointee.plugin_type = ES_SUDO_PLUGIN_TYPE_POLICY
@@ -243,7 +243,7 @@ struct LoginEventFieldTests {
             $0.event.sudo = body
         }
         let event = try #require(SudoEvent(message.message))
-        #expect(event.isSuccessful == true)
+        #expect(event.isSuccessful == false)
         #expect(event.rejection?.pluginName == "sudoers")
         #expect(event.rejection?.pluginType == .policy)
         #expect(event.rejection?.message == "not allowed")

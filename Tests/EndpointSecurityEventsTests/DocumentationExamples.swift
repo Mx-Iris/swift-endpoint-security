@@ -34,7 +34,10 @@ private func deciding(_ client: EndpointSecurityClient) throws {
 
 private func decidingAboutFiles(_ client: EndpointSecurityClient) throws {
     try client.authorize(.open, fallback: .allow) { request in
-        request.event.file.path.starts(with: "/Library/Precious") ? .allow(only: .read) : .allow(cachesResult: true)
+        guard request.event.file.path.starts(with: "/Library/Precious") else {
+            return .allow(cachesResult: true)
+        }
+        return request.event.flags.contains(.write) ? .deny : .allow
     }
 }
 

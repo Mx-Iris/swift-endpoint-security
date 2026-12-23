@@ -101,11 +101,14 @@ try client.authorize(.exec, fallback: .allow) { request in
 
 The closure runs in a task of its own for each request and may use `await`. When it has not decided two seconds before the deadline, the client answers with `fallback`.
 
-Files can be allowed in part:
+A decision can depend on how a file is opened, and be remembered where it does not:
 
 ```swift
 try client.authorize(.open, fallback: .allow) { request in
-    request.event.file.path.starts(with: "/Library/Precious") ? .allow(only: .read) : .allow(cachesResult: true)
+    guard request.event.file.path.starts(with: "/Library/Precious") else {
+        return .allow(cachesResult: true)
+    }
+    return request.event.flags.contains(.write) ? .deny : .allow
 }
 ```
 

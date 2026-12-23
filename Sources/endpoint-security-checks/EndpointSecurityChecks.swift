@@ -9,7 +9,7 @@ import Darwin
 @main
 struct EndpointSecurityChecks {
     static let checks = connectionChecks + notificationChecks + authorizationChecks
-        + eventScenarioChecks + descendantChecks
+        + serviceAuthorizationChecks + eventScenarioChecks + descendantChecks
 
     static func main() async {
         setvbuf(stdout, nil, _IOLBF, 0)

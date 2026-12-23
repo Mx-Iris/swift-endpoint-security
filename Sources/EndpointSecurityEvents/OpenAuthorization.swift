@@ -147,12 +147,15 @@ public struct OpenAuthorizationDecision: AuthorizationAnswer {
         OpenAuthorizationDecision(flags: 0, cachesResult: cachesResult)
     }
 
-    /// Lets the process open the file with `flags` at most, for instance only
-    /// for reading.
+    /// Lets the process open the file if it asks for no other flags than these.
+    ///
+    /// The flags are not taken away from the request: opening fails altogether
+    /// when it asks for any other one, also a harmless one like
+    /// ``OpenFlags/closeOnExec``. To allow reading in general, look at
+    /// ``OpenEvent/flags`` and deny when they contain ``OpenFlags/write``.
     ///
     /// - Parameter cachesResult: Whether the system may decide by the same
-    ///   flags itself from now on. A later attempt with any other flag is then
-    ///   denied, also a harmless one like ``OpenFlags/closeOnExec``.
+    ///   flags itself from now on.
     public static func allow(only flags: OpenFlags, cachesResult: Bool = false) -> OpenAuthorizationDecision {
         OpenAuthorizationDecision(flags: flags.rawValue, cachesResult: cachesResult)
     }

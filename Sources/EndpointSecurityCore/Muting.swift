@@ -113,7 +113,9 @@ public struct MutedProcess: Hashable, Sendable {
 extension EndpointSecurityConnection {
     /// Stops delivering what a process does.
     ///
-    /// The process must be running, and is unmuted when it exits.
+    /// The process must be running, and is unmuted when it exits. For events that
+    /// a service submits on behalf of another process, the process that asked
+    /// for it counts as well.
     ///
     /// - Parameter types: The types to mute, or `nil` for all.
     ///
@@ -260,7 +262,9 @@ extension EndpointSecurityConnection {
     }
 
     /// Unmutes all paths of files that are acted on, including the ones the
-    /// system mutes for every new connection.
+    /// system mutes for every new connection. Like with
+    /// ``unmuteAllProgramPaths()``, do not do this while subscribed to
+    /// authorization types.
     ///
     /// The corresponding C function is `es_unmute_all_target_paths`.
     public func unmuteAllTargetPaths() throws(EndpointSecurityError) {
@@ -307,7 +311,9 @@ extension EndpointSecurityConnection {
     ///
     /// Before inverting ``MutingDimension/programPath`` or
     /// ``MutingDimension/targetPath``, unmute all paths of that kind.
-    /// Otherwise the system's default list becomes the selection. Inverting
+    /// Otherwise the system's default list becomes the selection. Do both before
+    /// subscribing to any authorization type: in between, nothing keeps the
+    /// programs of the default list from waiting for an answer. Inverting
     /// ``MutingDimension/process`` selects the processes muted so far.
     ///
     /// The corresponding C function is `es_invert_muting`.

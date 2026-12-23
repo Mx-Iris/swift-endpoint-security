@@ -15,7 +15,8 @@ public struct EventMessage<Event: EndpointSecurityEvent>: Sendable {
     /// Messages get lost when they arrive faster than they are handled: the
     /// kernel drops new ones once a few thousand wait, and a ``Notifications``
     /// sequence drops its oldest ones once its buffer is full. This counts
-    /// both. It is always 0 for an authorization request.
+    /// both. It is always 0 for an authorization request, although those can get
+    /// lost too; see ``EndpointSecurityClient/authorize(_:fallback:decide:)``.
     public let droppedMessageCount: UInt64
 
     init(message: Message, event: Event, droppedMessageCount: UInt64 = 0) {
