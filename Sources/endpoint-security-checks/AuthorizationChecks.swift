@@ -50,7 +50,6 @@ private final class SlowToRelease: Sendable {
 
 /// The system asks about connections to services since macOS 27.
 let serviceAuthorizationChecks: [Check] = {
-    #if compiler(>=6.4)
     if #available(macOS 27.0, *) {
         return [
             Check(name: "a connection to a service can be decided") {
@@ -81,7 +80,6 @@ let serviceAuthorizationChecks: [Check] = {
             },
         ]
     }
-    #endif
     return []
 }()
 

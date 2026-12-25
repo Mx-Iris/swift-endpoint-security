@@ -1,4 +1,3 @@
-#if compiler(>=6.4) // Everything here first appears in the macOS 27 SDK.
 internal import EndpointSecurity
 
 /// What the system does when an authorization request is not answered in time.
@@ -143,4 +142,3 @@ extension Duration {
         return UInt32(clamping: seconds * 1000 + (attoseconds + attosecondsPerMillisecond - 1) / attosecondsPerMillisecond)
     }
 }
-#endif

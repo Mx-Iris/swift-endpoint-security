@@ -106,14 +106,11 @@ public struct XPCConnectEvent: EndpointSecurityEvent {
     }
 }
 
-#if compiler(>=6.4) // The request first appears in the macOS 27 SDK.
 /// Connections can be authorized since macOS 27. On an older system,
 /// ``EndpointSecurityClient/authorize(_:fallback:decide:)`` throws
 /// ``EndpointSecurityError/Code/unsupportedEventType``.
 extension XPCConnectEvent: AuthorizableEvent {}
-#endif
 
-#if compiler(>=6.4) // The event first appears in the macOS 27 SDK.
 /// A process registers a service with `launchd`.
 ///
 /// `launchd` submits the event, so ``EventMessage/process`` is `launchd`, and
@@ -152,9 +149,7 @@ public struct BootstrapCheckInEvent: AuthorizableEvent {
         event.string { $0.pointee.service_name }
     }
 }
-#endif
 
-#if compiler(>=6.4) // The event first appears in the macOS 27 SDK.
 /// A process looks up a service of `launchd`.
 ///
 /// `launchd` submits the event, so ``EventMessage/process`` is `launchd`, and
@@ -214,4 +209,3 @@ public struct BootstrapLookUpEvent: AuthorizableEvent {
         }
     }
 }
-#endif

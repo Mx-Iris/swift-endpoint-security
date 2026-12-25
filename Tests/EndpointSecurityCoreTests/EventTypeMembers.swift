@@ -160,7 +160,6 @@ func eventTypeMembers() -> [(member: EventType, name: String, constantName: Stri
             (.notifyTCCModify, "notifyTCCModify", "NOTIFY_TCC_MODIFY"),
         ]
     }
-    #if compiler(>=6.4)
     if #available(macOS 27.0, *) {
         members += [
             (.notifyBootstrapCheckIn, "notifyBootstrapCheckIn", "NOTIFY_BOOTSTRAP_CHECK_IN"),
@@ -170,6 +169,5 @@ func eventTypeMembers() -> [(member: EventType, name: String, constantName: Stri
             (.authorizeBootstrapLookUp, "authorizeBootstrapLookUp", "AUTH_BOOTSTRAP_LOOK_UP"),
         ]
     }
-    #endif
     return members
 }

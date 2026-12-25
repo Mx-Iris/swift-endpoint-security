@@ -189,14 +189,10 @@ extension SecurityProcess {
     ///
     /// The corresponding C field is `cdhash_full`.
     public var fullCodeDirectoryHash: [UInt8]? {
-        #if compiler(>=6.4) // The field first appears in the macOS 27 SDK.
         guard version >= 11 else {
             return nil
         }
         return process.read { [UInt8]($0.pointee.cdhash_full) }
-        #else
-        return nil
-        #endif
     }
 }
 

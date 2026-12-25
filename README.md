@@ -25,7 +25,7 @@ swift-endpoint-security wraps that interface in two layers:
 ## Requirements
 
 - macOS 13.3 or later
-- Swift 6.2 or later (Xcode 26 or later); what is new in macOS 27 needs Xcode 27
+- Swift 6.4 or later (Xcode 27 or later)
 
 A program that uses Endpoint Security needs
 

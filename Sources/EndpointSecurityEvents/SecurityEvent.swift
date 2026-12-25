@@ -149,14 +149,10 @@ public enum SecurityEvent: EndpointSecurityEvent {
     case unixDomainSocketConnect(UnixDomainSocketConnectEvent)
     /// A process connects to an XPC service.
     case xpcConnect(XPCConnectEvent)
-#if compiler(>=6.4)
     /// A process registers a service with `launchd`.
     case bootstrapCheckIn(BootstrapCheckInEvent)
-#endif
-#if compiler(>=6.4)
     /// A process looks up a service of `launchd`.
     case bootstrapLookUp(BootstrapLookUpEvent)
-#endif
 
     // Login, authorization and privacy
     /// Somebody proves who they are, or fails to.
@@ -612,21 +608,17 @@ extension SecurityEvent.Kind {
         SecurityEvent.Kind(.xpcConnect)
     }
 
-#if compiler(>=6.4)
     /// A process registers a service with `launchd`.
     @available(macOS 27.0, *)
     public static var bootstrapCheckIn: SecurityEvent.Kind {
         SecurityEvent.Kind(.bootstrapCheckIn)
     }
-#endif
 
-#if compiler(>=6.4)
     /// A process looks up a service of `launchd`.
     @available(macOS 27.0, *)
     public static var bootstrapLookUp: SecurityEvent.Kind {
         SecurityEvent.Kind(.bootstrapLookUp)
     }
-#endif
 
     /// Somebody proves who they are, or fails to.
     public static var authentication: SecurityEvent.Kind {
@@ -929,12 +921,8 @@ extension SecurityEvent {
         add(UnixDomainSocketBindEvent.identity, SecurityEvent.unixDomainSocketBind)
         add(UnixDomainSocketConnectEvent.identity, SecurityEvent.unixDomainSocketConnect)
         add(XPCConnectEvent.identity, SecurityEvent.xpcConnect)
-#if compiler(>=6.4)
         add(BootstrapCheckInEvent.identity, SecurityEvent.bootstrapCheckIn)
-#endif
-#if compiler(>=6.4)
         add(BootstrapLookUpEvent.identity, SecurityEvent.bootstrapLookUp)
-#endif
         add(AuthenticationEvent.identity, SecurityEvent.authentication)
         add(LoginWindowSessionLoginEvent.identity, SecurityEvent.loginWindowSessionLogin)
         add(LoginWindowSessionLogoutEvent.identity, SecurityEvent.loginWindowSessionLogout)

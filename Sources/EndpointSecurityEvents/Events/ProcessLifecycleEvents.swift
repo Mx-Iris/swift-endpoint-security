@@ -142,7 +142,6 @@ public struct ExecEvent: AuthorizableEvent {
         return event.read { $0.pointee.image_cpusubtype }
     }
 
-    #if compiler(>=6.4) // The function first appears in the macOS 27 SDK.
     /// The entitlements of the program as an XPC dictionary, or `nil` when it
     /// has none.
     ///
@@ -151,7 +150,6 @@ public struct ExecEvent: AuthorizableEvent {
     public var entitlements: xpc_object_t? {
         event.read { es_exec_entitlements($0) }
     }
-    #endif
 }
 
 /// A file descriptor a program inherits.

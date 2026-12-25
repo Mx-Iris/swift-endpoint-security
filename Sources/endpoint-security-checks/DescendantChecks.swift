@@ -1,4 +1,3 @@
-#if compiler(>=6.4)
 import Darwin
 import EndpointSecurityEvents
 import System
@@ -114,6 +113,3 @@ let descendantChecks: [Check] = [
         )
     },
 ]
-#else
-let descendantChecks: [Check] = []
-#endif

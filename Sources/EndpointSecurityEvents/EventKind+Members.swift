@@ -485,7 +485,6 @@ extension EventKind where Event == XPCConnectEvent {
     }
 }
 
-#if compiler(>=6.4)
 extension EventKind where Event == BootstrapCheckInEvent {
     /// A process registers a service with `launchd`.
     @available(macOS 27.0, *)
@@ -493,9 +492,7 @@ extension EventKind where Event == BootstrapCheckInEvent {
         EventKind(identity: BootstrapCheckInEvent.identity)
     }
 }
-#endif
 
-#if compiler(>=6.4)
 extension EventKind where Event == BootstrapLookUpEvent {
     /// A process looks up a service of `launchd`.
     @available(macOS 27.0, *)
@@ -503,7 +500,6 @@ extension EventKind where Event == BootstrapLookUpEvent {
         EventKind(identity: BootstrapLookUpEvent.identity)
     }
 }
-#endif
 
 // MARK: - Login, authorization and privacy
 
@@ -1255,11 +1251,7 @@ extension UnixDomainSocketConnectEvent {
 
 extension XPCConnectEvent {
     static let identity: EventIdentity = {
-        #if compiler(>=6.4)
         let authorizationType: EventType? = EventType(rawValue: ES_EVENT_TYPE_AUTH_XPC_CONNECT)
-        #else
-        let authorizationType: EventType? = nil
-        #endif
         return EventIdentity(
             notificationType: EventType(rawValue: ES_EVENT_TYPE_NOTIFY_XPC_CONNECT),
             authorizationType: authorizationType
@@ -1267,23 +1259,19 @@ extension XPCConnectEvent {
     }()
 }
 
-#if compiler(>=6.4)
 extension BootstrapCheckInEvent {
     static let identity = EventIdentity(
         notificationType: EventType(rawValue: ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_CHECK_IN),
         authorizationType: EventType(rawValue: ES_EVENT_TYPE_AUTH_BOOTSTRAP_CHECK_IN)
     )
 }
-#endif
 
-#if compiler(>=6.4)
 extension BootstrapLookUpEvent {
     static let identity = EventIdentity(
         notificationType: EventType(rawValue: ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_LOOK_UP),
         authorizationType: EventType(rawValue: ES_EVENT_TYPE_AUTH_BOOTSTRAP_LOOK_UP)
     )
 }
-#endif
 
 extension AuthenticationEvent {
     static let identity = EventIdentity(

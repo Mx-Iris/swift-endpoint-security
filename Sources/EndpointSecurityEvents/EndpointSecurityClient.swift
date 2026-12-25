@@ -157,7 +157,6 @@ public final class EndpointSecurityClient: Sendable {
     }
 }
 
-#if compiler(>=6.4) // The function first appears in the macOS 27 SDK.
 extension EndpointSecurityClient {
     /// Waits until the sequences have received everything that has happened
     /// before this call.
@@ -183,7 +182,6 @@ extension EndpointSecurityClient {
         try result.get()
     }
 }
-#endif
 
 // MARK: - Watching
 

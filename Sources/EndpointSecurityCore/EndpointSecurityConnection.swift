@@ -38,7 +38,6 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
             Scope(storage: .system)
         }
 
-        #if compiler(>=6.4) // The function first appears in the macOS 27 SDK.
         /// The processes this one has started, and the ones they start, and so
         /// on.
         ///
@@ -53,7 +52,6 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
         public static var descendants: Scope {
             Scope(storage: .descendants)
         }
-        #endif
     }
 
     /// Connects to Endpoint Security.
@@ -95,11 +93,9 @@ public struct EndpointSecurityConnection: ~Copyable, @unchecked Sendable {
             result = unsafe es_new_client(&client, block)
         case .descendants:
             functionName = "es_new_descendants_client"
-            #if compiler(>=6.4)
             if #available(macOS 27.0, *) {
                 result = unsafe es_new_descendants_client(&client, block)
             }
-            #endif
         }
         if let error = EndpointSecurityError(result, functionName: functionName) {
             throw error

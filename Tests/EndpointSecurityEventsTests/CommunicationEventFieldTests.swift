@@ -52,7 +52,6 @@ struct CommunicationEventFieldTests {
         #expect(event.serviceDomainType.rawValue == 1)
     }
 
-    #if compiler(>=6.4)
     @Test
     func bootstrapCheckIn() throws {
         let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_CHECK_IN)
@@ -68,9 +67,7 @@ struct CommunicationEventFieldTests {
         #expect(event.instigatorAuditToken.processIdentifier == 26)
         #expect(event.serviceName == "/serviceName/3")
     }
-    #endif
 
-    #if compiler(>=6.4)
     @Test
     func bootstrapLookUp() throws {
         let message = FabricatedMessage(ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_LOOK_UP)
@@ -136,5 +133,4 @@ struct CommunicationEventFieldTests {
         #expect(auditToken.processIdentifier == 32)
         #expect(jobLabel == "com.example.running")
     }
-    #endif
 }

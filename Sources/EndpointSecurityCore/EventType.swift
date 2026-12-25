@@ -583,7 +583,6 @@ extension EventType {
     }
 }
 
-#if compiler(>=6.4) // The constants below first appear in the macOS 27 SDK.
 extension EventType {
     /// The corresponding C constant is `ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_CHECK_IN`.
     @available(macOS 27.0, *)
@@ -597,7 +596,6 @@ extension EventType {
         EventType(rawValue: ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_LOOK_UP)
     }
 }
-#endif
 
 // MARK: - Authorization requests
 
@@ -823,7 +821,6 @@ extension EventType {
     }
 }
 
-#if compiler(>=6.4) // The constants below first appear in the macOS 27 SDK.
 extension EventType {
     /// The corresponding C constant is `ES_EVENT_TYPE_AUTH_XPC_CONNECT`.
     @available(macOS 27.0, *)
@@ -843,16 +840,13 @@ extension EventType {
         EventType(rawValue: ES_EVENT_TYPE_AUTH_BOOTSTRAP_LOOK_UP)
     }
 }
-#endif
 
 // MARK: - Names
 
 extension EventType {
     private static let names: [UInt32: String] = {
         var names = commonNames
-        #if compiler(>=6.4)
         names.merge(macOS27Names) { current, _ in current }
-        #endif
         return names
     }()
 
@@ -1007,7 +1001,6 @@ extension EventType {
         ES_EVENT_TYPE_AUTH_COPYFILE.rawValue: "authorizeCopyfile",
     ]
 
-    #if compiler(>=6.4)
     private static let macOS27Names: [UInt32: String] = [
         ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_CHECK_IN.rawValue: "notifyBootstrapCheckIn",
         ES_EVENT_TYPE_NOTIFY_BOOTSTRAP_LOOK_UP.rawValue: "notifyBootstrapLookUp",
@@ -1015,5 +1008,4 @@ extension EventType {
         ES_EVENT_TYPE_AUTH_BOOTSTRAP_CHECK_IN.rawValue: "authorizeBootstrapCheckIn",
         ES_EVENT_TYPE_AUTH_BOOTSTRAP_LOOK_UP.rawValue: "authorizeBootstrapLookUp",
     ]
-    #endif
 }
