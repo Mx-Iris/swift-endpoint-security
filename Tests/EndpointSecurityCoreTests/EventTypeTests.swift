@@ -5,9 +5,9 @@ import Testing
 
 @Suite
 struct EventTypeTests {
-    @Test("every event type in the SDK headers has a static member with its value and its name")
+    @Test("every event type in the SDK headers that this system has got has a static member with its value and its name")
     func coversTheHeaders() throws {
-        let values = try SDKHeader.eventTypeValues()
+        let values = try SDKHeader.eventTypeValuesOfThisSystem()
         try #require(values.count > 100)
         let members = eventTypeMembers()
         #expect(Set(members.map(\.constantName)) == Set(values.keys))

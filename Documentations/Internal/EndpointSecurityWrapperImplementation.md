@@ -45,9 +45,9 @@
 
 `es_subscribe` 对不认识的类型返回成功。`subscribe(to:)` 之后用 `es_subscriptions` 核对，缺了就撤掉这次新加的并抛 `unsupportedEventType`。
 
-### 7. SDK 差异
+### 7. macOS 27 的新接口
 
-macOS 27 的声明在 Xcode 26 里不存在，用 `#if compiler(>=6.4)` 区分；运行时再用 `@available`。`XPCConnectEvent` 的授权形式是 27 新增的，旧 SDK 下它不符合 `AuthorizableEvent`。
+最低工具链是 Swift 6.4（Xcode 27），macOS 27 的声明编译时总在，不用条件编译，只用 `@available` 区分运行时的系统。`XPCConnectEvent` 的授权形式也是 27 才有的，所以它在 27 以前的系统上只能当通知用。
 
 ### 8. 最低系统 13.3
 
@@ -68,7 +68,7 @@ macOS 27 的声明在 Xcode 26 里不存在，用 `#if compiler(>=6.4)` 区分�
 
 ## 测试
 
-- 用到 macOS 27 接口的单元测试，要用 Xcode 27 编译、在 macOS 27 上跑，26 的虚拟机里跑不到。27 的虚拟机没有装 Xcode，要在本机编好 `.xctest`，连同 Xcode 里的 `swiftpm-testing-helper`、`Testing.framework`、`XCTest.framework` 及其依赖、`libXCTestSwiftSupport.dylib`、`lib_TestingInterop.dylib` 一起送过去，用 `DYLD_FRAMEWORK_PATH` 与 `DYLD_LIBRARY_PATH` 指给它；`DEVELOPER_DIR` 指向一个带有 EndpointSecurity 头文件、目录结构与 Xcode 相同的文件夹。
+- 单元测试在本机用 Xcode 27 编好，由 `Scripts/run-virtual-machine-checks.zsh … --tests` 送进虚拟机跑：`.xctest` 连同 Xcode 里的 `swiftpm-testing-helper`、`Testing.framework`、`XCTest.framework` 及其依赖、`libXCTestSwiftSupport.dylib`、`lib_TestingInterop.dylib`，用 `DYLD_FRAMEWORK_PATH` 与 `DYLD_LIBRARY_PATH` 指给它；`DEVELOPER_DIR` 指向一个带有 EndpointSecurity 头文件、目录结构与 Xcode 相同的文件夹，因为有的测试要拿头文件来对。虚拟机里不需要 Xcode；26.6.2 那台的 Xcode 26.6 也编不了这个包。用到 macOS 27 接口的测试只有在 27 的虚拟机里才跑得到。
 - 耗时的检查同时跑，所以要扣住启动请求的，每项各用一个不同的程序，否则它们互相排队。要同时扣住很多条，用信号，不用启动。
 - 检查程序里等子进程一律另开线程：处理闭包和检查共用一组线程，不能让检查占满。
 - 单元测试用 `FabricatedMessage` 在内存里拼消息。`exec` 的参数、环境与文件描述符在消息的私有区域里，拼不出来，只有真实检查覆盖。
