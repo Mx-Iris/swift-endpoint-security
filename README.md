@@ -35,6 +35,9 @@ A program that uses Endpoint Security needs
 
 On a Mac with System Integrity Protection turned off, a program signed ad hoc with the entitlement runs without Apple's approval. That is meant for development, in a virtual machine.
 
+> [!IMPORTANT]
+> A program that is signed with a certificate and claims the entitlement also needs a provisioning profile that allows it on that Mac. Otherwise macOS ends the program as soon as it starts, with nothing but `Killed: 9`, even while System Integrity Protection is turned off. A single executable cannot contain a profile: put it into an app bundle, use a system extension, or sign it ad hoc during development.
+
 ## Installation
 
 Add the package to your `Package.swift`:

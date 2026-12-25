@@ -20,6 +20,17 @@ for await message in try client.notifications(of: .exec) {
 | `notEntitled` | `com.apple.developer.endpoint-security.client` 权限 | 向 Apple 申请；关了 SIP 的机器上可以临时签名 |
 | `notPermitted` | 完全磁盘访问权限 | 引导用户去系统设置打开，链接见 `EndpointSecurityError.Code.notPermitted` 的说明 |
 
+**自己的程序一启动就 `Killed: 9`、连错误码都没有，多半是签名的问题**（实测）。结果取决于签名和描述文件（provisioning profile，Apple 签发的清单，列着允许的权限、证书和设备）：
+
+| 签名 | 声明了权限 | 结果 |
+|---|---|---|
+| 临时签名，SIP 关着 | 是 | 正常，不需要描述文件 |
+| 证书 | 是，描述文件也允许，并登记了这台 Mac | 正常 |
+| 证书 | 是，但没有描述文件，或描述文件不允许 | 一启动就被系统杀掉，关了 SIP 也一样 |
+| 证书 | 否 | 能启动，创建客户端时报 `notEntitled` |
+
+单个可执行文件嵌不了描述文件。命令行工具要用证书签名又要这项权限，得放进 app 包或做成系统扩展；开发时最省事的是临时签名，在关了 SIP 的虚拟机里跑。
+
 ## 拦事件之前必读
 
 - **发起操作的进程在等你。** 等它的进程也跟着等。拦 `exec` 时闭包慢 1 秒，全机每次启动程序都慢 1 秒。
