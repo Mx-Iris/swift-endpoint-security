@@ -47,7 +47,7 @@ trap cleanUp EXIT
 # `queued-build` serializes builds on the machines that have it.
 build=(swift build --package-path $packageDirectory --scratch-path $scratchPath --product endpoint-security-checks)
 queue=()
-(( $+commands[queued-build] )) && queue=(queued-build nice)
+(( $+commands[queued-build] )) && queue=(queued-build)
 $queue $build > $staging/build.log 2>&1 || { tail -30 $staging/build.log; exit 1; }
 program=$($build --show-bin-path)/endpoint-security-checks
 if $runsTests; then
